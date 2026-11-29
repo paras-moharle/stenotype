@@ -83,15 +83,7 @@ text. The app downloads no font files.
   disposable database. Public visual checks and static validation are
   separate from that gate.
 
-## Current local acceptance
-
-Follow [Development in the README](../README.md#development) for startup.
-For authenticated checks, use the isolated CI PostgreSQL service, or follow
-the [disposable-branch verification guide](engineering-verification.md) with
-the approved database. The workflow exercises the browser suite against a
-production build. Never run test fixtures against a production database.
-
-## Verification results
+## Historical verification results
 
 - TypeScript and ESLint pass. Turbopack built successfully. The public
   practice, About and login pages remain statically generated.

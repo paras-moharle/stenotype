@@ -75,23 +75,6 @@ median in the shared alignment function. These are local microbenchmarks.
 They exclude worker messaging, cold download, DOM rendering and real-device
 latency.
 
-## Local verification in fish
+## Verification
 
-```fish
-cd (git rev-parse --show-toplevel)
-pnpm typecheck
-pnpm lint
-pnpm test
-env DATABASE_URL=postgresql://localhost:1/offline BETTER_AUTH_URL=http://127.0.0.1:3192 pnpm build
-env DATABASE_URL=postgresql://localhost:1/offline BETTER_AUTH_URL=http://127.0.0.1:3192 pnpm start -H 127.0.0.1 -p 3192
-```
-
-In a separate terminal:
-
-```fish
-cd (git rev-parse --show-toplevel)
-env STENO_E2E_URL=http://127.0.0.1:3192 pnpm test:ui
-```
-
-For authenticated and database checks use the existing disposable-branch
-procedure in [engineering verification](engineering-verification.md).
+Use the [CI guide](ci.md#local-runs) for local test commands and isolated fixtures.

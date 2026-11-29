@@ -52,61 +52,10 @@ were retired because those contracts were replaced by the length-aware
 architecture. This review adds three reference-presentation unit cases,
 one custom maximum-length case and one browser review regression.
 
-## Remaining acceptance against the verified clone
+## Remaining manual acceptance
 
-Confirm in the Neon dashboard that stenotype-verification independently
-shows the following direct hostname. Use the existing disposable users and
-approved test records only. These commands do not seed, migrate or reset a
-database.
-
-```fish
-cd (git rev-parse --show-toplevel)
-read -s -P 'Disposable direct connection URL: ' STENO_BRANCH_URL
-set -gx STENO_BRANCH_URL "$STENO_BRANCH_URL"
-set -gx STENO_BRANCH_HOST ep-holy-sun-bbvyyis1.c-15.us-east-1.aws.neon.tech
-node -e 'try { const u = new URL(process.env.STENO_BRANCH_URL); if (u.hostname !== process.env.STENO_BRANCH_HOST) process.exit(1); } catch { process.exit(1); }'
-or return 1
-set -gx DATABASE_URL "$STENO_BRANCH_URL"
-set -gx STENO_INTEGRATION_DATABASE_URL "$STENO_BRANCH_URL"
-set -gx STENO_DISPOSABLE_DB YES
-set -e STENO_EXPECT_LEGACY_FIXTURE
-set -gx DB_LOGIN_RETENTION_DAYS 0
-node --import tsx --test tests/db-integration.test.mjs
-set -gx BETTER_AUTH_URL http://localhost:3000
-set -gx BETTER_AUTH_SECRET (openssl rand -hex 32)
-set -gx DB_PROJECT_USAGE_PERCENT 0
-pnpm build
-and pnpm start
-```
-
-In a second terminal:
-
-```fish
-cd (git rev-parse --show-toplevel)
-read -s -P 'Disposable admin password: ' ADMIN_PASSWORD
-read -s -P 'Disposable student password: ' SMOKE_PASSWORD
-read -P 'Disposable admin email: ' ADMIN_EMAIL
-read -P 'Disposable student email: ' SMOKE_EMAIL
-set -gx ADMIN_PASSWORD "$ADMIN_PASSWORD"
-set -gx SMOKE_PASSWORD "$SMOKE_PASSWORD"
-set -gx ADMIN_EMAIL "$ADMIN_EMAIL"
-set -gx SMOKE_EMAIL "$SMOKE_EMAIL"
-set -gx SMOKE_BASE_URL http://localhost:3000
-set -gx STENO_E2E_URL http://localhost:3000
-node --import tsx --test tests/auth-http.test.mjs
-and node --import tsx --test tests/typing-ui-browser.test.mjs
-```
-
-The integration suite should report one pass and the pre-migration fixture
-skip. For the capacity check restart the verified clone app from the
-first terminal using `env DB_PROJECT_USAGE_PERCENT=80 pnpm start`, then run
-`env STENO_CAPACITY_TEST_URL=http://localhost:3000 node --import tsx --test tests/db-capacity-http.test.mjs`
-from the second terminal with the same disposable credentials.
-
-Record remaining manual acceptance for a completed untimed custom result,
-long live and historical dictation results, cross-mode switching before,
-during and after typing, two-student isolation, unavailable YouTube videos
-and native IME. The [release checklist](pre-release-verification.md#git-preparation)
-lists explicit staging paths. Confirm preview branch settings and disposable
-credentials before pushing and follow the separate schema cutover runbook
-before production promotion.
+Use the [CI guide](ci.md#local-runs) for the supported automated workflows.
+For manual acceptance, cover a completed untimed custom result, long live
+and historical dictation results, cross-mode switching, native mobile IME
+and unavailable YouTube videos. Use an approved isolated database.
+The [production runbook](production-database-release.md) governs cutover.

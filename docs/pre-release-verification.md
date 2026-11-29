@@ -133,22 +133,8 @@ as do three auth HTTP cases and the capacity HTTP case.
 
 ## Git preparation
 
-Review the full accumulated diff before staging, including intentional icon
-binaries. Stage explicit project paths and inspect the result.
-
-```fish
-cd (git rev-parse --show-toplevel)
-git add -A -- app components lib prisma tests scripts docs .github/workflows/ci.yml
-git add -- .env.example .gitignore AUDIT_TODO.md README.md next.config.ts package.json pnpm-lock.yaml pnpm-workspace.yaml
-git diff --cached --check
-git diff --cached --stat
-git diff --cached --name-status
-```
-
-Suggested commit message: `Prepare StenoType release candidate`.
-All operations above are for owner review. The active branch is
-audit/fixes. CI watches main, master and audit/fixes for pushes, and repository
-files do not establish Vercel production-branch or preview credentials.
-Check those settings in the Vercel dashboard before any push. After
-approval, push a non-production review branch only after confirming its
-preview uses disposable credentials or preview builds are disabled.
+This document records an earlier release candidate. Follow the current
+[CI and deployment checks](ci.md) and the
+[production cutover runbook](production-database-release.md). Review the
+full worktree diff, stage only reviewed project paths and keep credentials,
+backups and local artifacts outside the commit.
