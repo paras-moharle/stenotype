@@ -56,7 +56,7 @@ Installation generates the Prisma client and requires a datasource URL in the en
 
 ## Verification and release
 
-GitHub Actions uses an isolated PostgreSQL service for migrations and authenticated tests. It also checks the production build, Chromium, capacity rejection, dependency advisories and secrets. Use the [verification guide](docs/engineering-verification.md) for local integration setup.
+Required CI runs static checks, isolated PostgreSQL integration, four Chromium smoke journeys and security checks. A separate weekly or manual workflow runs the detailed browser suite with CPU and network throttling. See the [CI guide](docs/ci.md) and [verification guide](docs/engineering-verification.md).
 
 Production requires a managed HTTPS origin, an independent authentication secret, and a database with the complete migration history. Verify branch and database isolation for previews before pushing. Follow the [production runbook](docs/production-database-release.md) for the coordinated database and application cutover. The [promotion assessment](docs/database-promotion-assessment.md) documents a conditional alternative to migrating the original branch.
 
