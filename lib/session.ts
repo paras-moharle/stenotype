@@ -16,6 +16,7 @@ import { auth } from './auth';
 export const getSession = cache(async () => {
   return auth.api.getSession({
     headers: await headers(),
+    query: { disableRefresh: true },
   });
 });
 

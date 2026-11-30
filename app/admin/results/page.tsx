@@ -8,13 +8,15 @@ import { AdminHeader } from '@/components/admin/admin-header';
 import { AdminTable } from '@/components/admin/admin-table';
 import { redirect } from 'next/navigation';
 import { db } from '@/lib/db';
-import { dictationAttemptsWhere } from '@/lib/dictation-history';
 import { formatISTDateTime } from '@/lib/datetime';
+import { DeleteResult } from '@/components/admin/delete-result';
+import { resultRevision } from '@/lib/admin/result-revision';
 
 export const dynamic = 'force-dynamic';
 
 type Attempt = {
   id: string;
+  submissionKey: string | null;
   wpm: number;
   accuracy: number;
   completion: number;
@@ -52,7 +54,7 @@ export default async function AdminResultsPage({
   const completion = completed === 'yes' || completed === 'no' ? completed : '';
 
   const attemptWhere: Prisma.TypingAttemptWhereInput = {
-      ...dictationAttemptsWhere,
+      // The required foreign key guarantees each saved attempt has a dictation.
       ...(studentId ? { studentId } : {}),
       ...(completion && { completed: completion === 'yes' }),
       ...(query && { OR: [
@@ -69,6 +71,7 @@ export default async function AdminResultsPage({
     // Only the columns the table renders — `typedText` is excluded.
     select: {
       id: true,
+      submissionKey: true,
       wpm: true,
       accuracy: true,
       completion: true,
@@ -174,6 +177,11 @@ export default async function AdminResultsPage({
       header: 'Date',
       render: (a: Attempt) =>
         formatISTDateTime(a.createdAt),
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      render: (a: Attempt) => <DeleteResult id={a.id} revision={resultRevision(a)} student={a.student.user.name} dictation={a.dictation.title} />,
     },
   ];
 

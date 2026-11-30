@@ -1,6 +1,7 @@
 import { requireAdminPage } from '@/lib/admin/require-admin';
 import { AdminShell } from '@/components/admin/admin-shell';
 import { AuthProvider } from '@/lib/auth-provider';
+import { SESSION_RENEWAL_SECONDS } from '@/lib/auth-config';
 
 /**
  * Server-side session + role gate (Better Auth). Runs on every
@@ -20,6 +21,7 @@ export default async function AdminLayout({
 
   return (
     <AuthProvider
+      renewSessionAt={current.session.session.updatedAt.getTime() + SESSION_RENEWAL_SECONDS * 1000}
       initialUser={{
         id: current.id,
         name: current.name,

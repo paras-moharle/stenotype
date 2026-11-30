@@ -18,6 +18,7 @@ export async function requireAdmin(request?: Request): Promise<AdminGate> {
   }
   const session = await auth.api.getSession({
     headers: await headers(),
+    query: { disableRefresh: true },
   });
 
   if (!session?.user) {

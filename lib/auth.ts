@@ -1,4 +1,6 @@
-import { APIError } from 'better-auth/api';
+import { APIError, createAuthEndpoint } from 'better-auth/api';
+import { deleteSessionCookie } from 'better-auth/cookies';
+import { after } from 'next/server';
 import { lockStudentAccount } from './student-account-lock';
 import { signInSnapshot } from './admitted-sign-in';
 import { developmentOrigins, exactOrigin } from './auth-origins';
@@ -7,7 +9,7 @@ import { prismaAdapter } from 'better-auth/adapters/prisma';
 import { admin } from 'better-auth/plugins';
 import { db } from './db';
 import { getStorageCapacity } from './db-capacity';
-import { rateLimitConfig, signUpPolicy } from './auth-config';
+import { rateLimitConfig, SESSION_RENEWAL_SECONDS, signUpPolicy } from './auth-config';
 
 // The trigger replaces the prior session atomically. Admission below
 // checks that the account still matches the credentials just verified.
@@ -31,7 +33,7 @@ export const auth = betterAuth({
     // 7-day expiry slides forward on activity
     // (updateAge) so an active user is not kicked mid-test.
     expiresIn: 60 * 60 * 24 * 7,
-    updateAge: 60 * 60 * 4,
+    updateAge: SESSION_RENEWAL_SECONDS,
     // Cookie cache DISABLED: with it on, get-session trusts a
     // signed cookie for up to 5 minutes without hitting the DB,
     // so banned/revoked users keep access and a second device
@@ -53,6 +55,19 @@ export const auth = betterAuth({
   },
 
   plugins: [
+    {
+      id: 'authoritative-sign-out',
+      endpoints: {
+        signOutCurrentSession: createAuthEndpoint('/stenotype/sign-out', {
+          method: 'POST', requireHeaders: true,
+        }, async (ctx) => {
+          const token = await ctx.getSignedCookie(ctx.context.authCookies.sessionToken.name, ctx.context.secret);
+          if (token) await db.session.deleteMany({ where: { token } });
+          deleteSessionCookie(ctx);
+          return ctx.json({ success: true });
+        }),
+      },
+    },
     admin({
       // Admins are identified by the `admin` role value.
       adminRoles: ['admin'],
@@ -92,17 +107,19 @@ export const auth = betterAuth({
             if (!admitted) throw new APIError('FORBIDDEN', { code: 'STUDENT_INELIGIBLE', message: 'Student access is unavailable.' });
           }
 
-          try {
-            if ((await getStorageCapacity()).level === 'restricted') return;
-            await db.$executeRaw`
-              INSERT INTO "LoginAttempt" ("id", "email", "userId", "success", "ipAddress", "userAgent")
-              SELECT gen_random_uuid()::text, "email", "id", true,
-                     ${session.ipAddress?.slice(0, 64) ?? null}, ${session.userAgent?.slice(0, 512) ?? null}
-              FROM "user" WHERE "id" = ${session.userId} FOR KEY SHARE
-            `;
-          } catch {
-            // Audit logging must never break sign-in.
-          }
+          after(async () => {
+            try {
+              if ((await getStorageCapacity()).level === 'restricted') return;
+              await db.$executeRaw`
+                INSERT INTO "LoginAttempt" ("id", "email", "userId", "success", "ipAddress", "userAgent")
+                SELECT gen_random_uuid()::text, "email", "id", true,
+                       ${session.ipAddress?.slice(0, 64) ?? null}, ${session.userAgent?.slice(0, 512) ?? null}
+                FROM "user" WHERE "id" = ${session.userId} FOR KEY SHARE
+              `;
+            } catch {
+              // Audit logging must never break sign-in.
+            }
+          });
         },
       },
     },

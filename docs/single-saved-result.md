@@ -29,7 +29,8 @@ before the user row. Detached records follow age-based retention.
 Traffic schedules a background batch after the response. A durable gate and
 a PostgreSQL advisory transaction lock limit execution across instances.
 Each run removes at most 1,000 old login events and at most 100 each of
-expired sessions, expired buckets and expired non-application verification rows.
+expired sessions, expired buckets, expired non-application verification rows
+and expired result deletion cutoffs.
 The default interval is daily. Run an explicit batch with the authorized
 target URL already set:
 
@@ -52,7 +53,7 @@ available for reuse. Updates to the indexed submission key and timestamp
 preclude HOT updates for normal replacements. Physical sizes can remain at
 their high-water mark, and Neon accounts for project history separately.
 
-## Destructive consolidation rollout
+## Historical eighth migration rollout
 
 1. Confirm the target independently and inventory all old write-capable
    deployments and clients. Stop their writes and drain in-flight requests.
@@ -74,3 +75,27 @@ their high-water mark, and Neon accounts for project history separately.
    Reverting schema does not restore deleted rows. Full recovery requires
    the pre-migration backup. If the new deployment has already accepted
    writes, preserve or reconcile them before restoring an older snapshot.
+
+
+## Individual result deletion
+
+The administrator confirms the selected result revision from the Results
+list. Deletion and its cutoff commit atomically under the same student
+account lock as submission. A newer revision produces a conflict rather
+than being deleted. An already-absent result returns confirmation of
+absence. A current signed ticket created after the database-time cutoff
+can save a new result. Older tickets cannot recreate the removed row.
+The shared transcript and unrelated records are retained. Backups and
+provider restore history follow their own retention policy.
+
+For the ninth migration, confirm the production target and migration ledger
+independently. Rehearse on an isolated copy, compare record counts and
+references, and confirm a restorable backup. Stop and drain older writers
+before applying the additive cutoff migration using the approved direct
+connection and `pnpm exec prisma migrate deploy`. Verify the ledger and
+schema, then start the compatible deployment and smoke-test sign-in,
+practice submission, deletion, a fenced retry and fresh practice before
+reopening writes. Old app versions ignore the cutoff table. If a rollback is
+necessary, disable new deletions and retain cutoff-aware submission code
+until all active cutoffs expire. Do not drop the table or restore deleted
+rows as part of routine rollback.

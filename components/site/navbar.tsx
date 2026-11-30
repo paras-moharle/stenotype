@@ -24,7 +24,7 @@ export function Navbar() {
           <ThemeSwitch />
           {isLoading ? <span aria-hidden className="h-11 w-[4.5rem] rounded-lg bg-muted" /> : user ? (
             <>
-              <Link className="shell-nav-link max-sm:size-11 max-sm:justify-center max-sm:p-0" href={workspace} aria-label="Workspace">
+              <Link prefetch={false} className="shell-nav-link max-sm:size-11 max-sm:justify-center max-sm:p-0" href={workspace} aria-label="Workspace">
                 <LayoutDashboard className="hidden size-4 max-sm:block" aria-hidden />
                 <span className="max-sm:sr-only">Workspace</span>
               </Link>
@@ -32,7 +32,7 @@ export function Navbar() {
                 {signingOut ? <span role="status" className="text-xs">Wait…</span> : <LogOut className="size-4" aria-hidden />}
               </button>
             </>
-          ) : <Link href="/login" aria-current={pathname === '/login' ? 'page' : undefined} className="shell-nav-link min-h-11 bg-brand-soft px-3 text-brand">Sign in</Link>}
+          ) : <Link prefetch={false} href="/login" aria-current={pathname === '/login' ? 'page' : undefined} className="shell-nav-link min-h-11 bg-brand-soft px-3 text-brand">Sign in</Link>}
         </div>
       </nav>
     </header>

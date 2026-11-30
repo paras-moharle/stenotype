@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 
-const ticketLifetimeMs = 8 * 60 * 60 * 1000;
+export const PRACTICE_TICKET_LIFETIME_MS = 8 * 60 * 60 * 1000;
 export const MAX_PRACTICE_TICKET_LENGTH = 1_600;
 
 const ticketSchema = z.object({
@@ -34,7 +34,7 @@ export function issuePracticeTicket(
   claims: Omit<Ticket, 'submissionKey' | 'expiresAt'>, key = secret(), now = Date.now()
 ) {
   const submissionKey = randomUUID();
-  const encoded = Buffer.from(JSON.stringify({ ...claims, submissionKey, expiresAt: now + ticketLifetimeMs })).toString('base64url');
+  const encoded = Buffer.from(JSON.stringify({ ...claims, submissionKey, expiresAt: now + PRACTICE_TICKET_LIFETIME_MS })).toString('base64url');
   return { submissionKey, practiceTicket: encoded + '.' + signature(encoded, key).toString('base64url') };
 }
 

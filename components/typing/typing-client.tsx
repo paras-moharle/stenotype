@@ -40,6 +40,9 @@ import {
   countScoredWords,
   formatClock,
   MAX_ALIGN_CHARS,
+  fitsScoringEnvelope,
+  scoringEnvelope,
+  type ScoringEnvelope,
   MAX_CUSTOM_CHARS,
   normalizeText,
   scoreFromAlignment,
@@ -102,6 +105,7 @@ export type TypingClientProps = {
   initialMode?: Mode;
   libraryHref?: string;
   initialDictationId?: string;
+  initialDictation?: { dictation: DictationMetadata; practice: PracticeTicket; envelope: ScoringEnvelope } | null;
   /**
    * Server-rendered first passage. Without it the free typing area is
    * empty at first paint, which shifts the page once the mount effect
@@ -116,6 +120,7 @@ export default function TypingClient({
   initialMode = 'free',
   libraryHref = '/student/dictations',
   initialDictationId,
+  initialDictation,
   initialPassage,
 }: TypingClientProps) {
   const showModes = variant === 'student';
@@ -136,31 +141,35 @@ export default function TypingClient({
 
   // Loading practice returns metadata and a signed ticket, never the reference.
   const dictationId = initialDictationId ?? '';
-  const [dictation, setDictation] = useState<(DictationMetadata & { practice: PracticeTicket }) | null>(null);
-  const [dictationsState, setDictationsState] = useState<'loading' | 'ready' | 'unavailable' | 'error'>('loading');
+  const [dictation, setDictation] = useState<(DictationMetadata & { practice: PracticeTicket; envelope?: ScoringEnvelope }) | null>(() => initialDictation
+    ? { ...initialDictation.dictation, practice: initialDictation.practice, envelope: initialDictation.envelope }
+    : null);
+  const [dictationsState, setDictationsState] = useState<'loading' | 'ready' | 'unavailable' | 'error'>(
+    initialDictation ? 'ready' : initialDictation === null && dictationId ? 'unavailable' : 'loading'
+  );
   const [catalogRequest, setCatalogRequest] = useState(0);
   useEffect(() => {
-    if (mode !== 'dictation' || !canUseDictation || !dictationId || dictation) return;
+    if (mode !== 'dictation' || !canUseDictation || !dictationId || dictation || (initialDictation === null && catalogRequest === 0)) return;
     const controller = new AbortController();
-    fetch(`/api/dictations?id=${encodeURIComponent(dictationId)}`, { signal: controller.signal })
+    fetch(`/api/dictations?id=${encodeURIComponent(dictationId)}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) })
       .then(async response => {
         if (controller.signal.aborted) return;
         if (!response.ok) {
           setDictationsState(response.status === 404 || response.status === 400 ? 'unavailable' : 'error');
           return;
         }
-        const data: { dictation: DictationMetadata; practice: PracticeTicket } = await response.json();
+        const data: { dictation: DictationMetadata; practice: PracticeTicket; envelope?: ScoringEnvelope } = await response.json();
         if (controller.signal.aborted) return;
         if (!data.practice?.practiceTicket || !data.practice.submissionKey) {
           setDictationsState('error');
           return;
         }
-        setDictation({ ...data.dictation, practice: data.practice });
+        setDictation({ ...data.dictation, practice: data.practice, envelope: data.envelope });
         setDictationsState('ready');
       })
       .catch(() => { if (!controller.signal.aborted) setDictationsState('error'); });
     return () => controller.abort();
-  }, [mode, canUseDictation, dictationId, dictation, catalogRequest]);
+  }, [mode, canUseDictation, dictationId, dictation, catalogRequest, initialDictation]);
 
   const selectedDictationId = dictation?.id ?? '';
   const video = youtubeWatchUrl(dictation?.youtubeId);
@@ -173,6 +182,7 @@ export default function TypingClient({
   const [passage, setPassage] = useState(initialPassage);
 
   const [typed, setTyped] = useState('');
+  const [inputLimitReached, setInputLimitReached] = useState(false);
   const [compositionDraft, setCompositionDraft] = useState<string | null>(null);
   const composing = useRef(false);
   const compositionCommit = useRef<string | null>(null);
@@ -204,6 +214,7 @@ export default function TypingClient({
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setMode('free');
       setTyped('');
+      setInputLimitReached(false);
       setShowFreeReference(true);
       setCustomText('');
       setCustomInput('');
@@ -257,6 +268,7 @@ export default function TypingClient({
     return practiceReference(passage?.text ?? '', passageLength, duration);
   }, [mode, dictationTranscript, customText, passage, isPublic, authenticated, passageLength, duration]);
 
+  const localEnvelope = useMemo(() => reference && mode !== 'dictation' ? scoringEnvelope(reference) : undefined, [mode, reference]);
   const scoredReferenceWords = useMemo(() => countScoredWords(reference), [reference]);
   const referenceWords = useMemo(() => reference.trim() ? reference.trim().split(/\s+/).length : 0, [reference]);
 
@@ -280,6 +292,7 @@ export default function TypingClient({
     composing.current = false;
     compositionCommit.current = null;
     setTyped('');
+    setInputLimitReached(false);
     setState('idle');
     resetClock();
 
@@ -296,6 +309,7 @@ export default function TypingClient({
     // A duration change resets the run.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setTyped('');
+    setInputLimitReached(false);
     setState('idle');
     resetClock();
   }, [activeDuration, resetClock]);
@@ -384,6 +398,12 @@ export default function TypingClient({
         return;
       }
 
+      const envelope = mode === 'dictation' ? dictation?.envelope : localEnvelope;
+      if (envelope && !fitsScoringEnvelope(next, envelope)) {
+        setInputLimitReached(true);
+        return;
+      }
+      setInputLimitReached(false);
       // Clamp to the engine cap so align() never throws and a held key
       // cannot produce an unscoreable payload.
       const value = next.slice(
@@ -394,7 +414,7 @@ export default function TypingClient({
 
       setTyped(value);
     },
-    [deadline, finish, mode, reference, selectedDictationId, startIfIdle]
+    [deadline, dictation?.envelope, finish, localEnvelope, mode, reference, selectedDictationId, startIfIdle]
   );
 
   useEffect(() => {
@@ -451,6 +471,7 @@ export default function TypingClient({
     compositionCommit.current = null;
     setCompositionDraft(null);
     setTyped('');
+    setInputLimitReached(false);
     setState('idle');
     resetClock();
     setSubmissionRun(null);
@@ -507,7 +528,7 @@ export default function TypingClient({
 
   const elapsedSec = Math.floor(elapsedMs / 1000);
   const needsAlignment = showReference || state === 'complete';
-  const { alignment, pending: alignmentPending, error: alignmentError } =
+  const { alignment, pending: alignmentPending, error: alignmentError, retry: retryAlignment } =
     useTypingAlignment(reference, typed, needsAlignment, state === 'complete');
 
   useEffect(() => {
@@ -560,6 +581,7 @@ export default function TypingClient({
       else if (mode === 'free') setShowFreeReference(!blind);
       setBlindConfirm(null);
       setTyped('');
+      setInputLimitReached(false);
       setState('idle');
       resetClock();
       restoreTypingFocus();
@@ -879,6 +901,9 @@ export default function TypingClient({
             </div>
           )}
 
+          {inputLimitReached && <p role="status" className="mt-2 text-sm text-muted-foreground">
+            Scoring limit reached. The last edit was not added. You can shorten your text or finish with what you have typed.
+          </p>}
           <input
             ref={inputRef}
             type="text"
@@ -1018,7 +1043,8 @@ export default function TypingClient({
                 </details>
               )}
               <div className="mt-3 flex flex-wrap gap-2">
-                {!isCounted && !dictationScore.revisionUnavailable && <Button
+                {alignmentError === 'worker' && <Button size="sm" onClick={retryAlignment}>Retry comparison</Button>}
+                {!isCounted && alignmentError !== 'worker' && !dictationScore.revisionUnavailable && <Button
                   size="sm"
                   className="gap-1.5"
                   onClick={mode === 'dictation' ? dictationScore.retry : restart}

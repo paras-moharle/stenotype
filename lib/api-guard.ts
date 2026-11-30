@@ -18,6 +18,7 @@ export type UserGate =
 export async function requireUser(): Promise<UserGate> {
   const session = await auth.api.getSession({
     headers: await headers(),
+    query: { disableRefresh: true },
   });
 
   if (!session?.user) {

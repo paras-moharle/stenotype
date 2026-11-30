@@ -12,6 +12,7 @@ import {
 } from 'react';
 
 import { signInFailure } from './auth-errors';
+import { SESSION_RENEWAL_SECONDS } from './auth-config';
 
 export type AppUser = {
   id: string;
@@ -52,6 +53,7 @@ const SIGNED_OUT_TTL_MS = 10_000;
 export function AuthProvider({
   children,
   initialUser,
+  renewSessionAt,
 }: {
   children: ReactNode;
   /**
@@ -59,6 +61,7 @@ export function AuthProvider({
    * skips the fetch. Omit it to let the provider fetch.
    */
   initialUser?: AppUser | null;
+  renewSessionAt?: number;
 }) {
   const seeded = initialUser !== undefined;
   const [user, setUser] = useState<AppUser | null>(initialUser ?? null);
@@ -70,6 +73,7 @@ export function AuthProvider({
     try {
       const res = await fetch('/api/auth/get-session', {
         method: 'GET',
+        signal: AbortSignal.timeout(15_000),
         credentials: 'same-origin',
         cache: 'no-store',
       });
@@ -83,20 +87,7 @@ export function AuthProvider({
       // Only a 401 means the session is genuinely dead. A 429/500/503
       // is transient — keep whatever we already know instead of
       // flashing the user out on a hiccup.
-      if (res.status === 401) {
-        setUser(null);
-        try {
-          await fetch('/api/auth/sign-out', {
-            method: 'POST',
-            credentials: 'same-origin',
-            cache: 'no-store',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({}),
-          });
-        } catch {
-          /* ignore */
-        }
-      }
+      if (res.status === 401) setUser(null);
     } catch {
       /* network hiccup — keep the current state */
     } finally {
@@ -110,6 +101,43 @@ export function AuthProvider({
     // eslint-disable-next-line react-hooks/set-state-in-effect
     refresh();
   }, [seeded, refresh]);
+
+  // Reads in server renders cannot emit cookies. Renew an eligible
+  // session in a browser request, only when there is foreground activity.
+  useEffect(() => {
+    if (renewSessionAt === undefined) return;
+    let eligibleAt = renewSessionAt;
+    let pending = false;
+    const controller = new AbortController();
+    const renew = async () => {
+      if (pending || logoutPending.current || document.visibilityState !== 'visible' || Date.now() < eligibleAt) return;
+      pending = true;
+      // Avoid sending another request on every key if connectivity is down.
+      eligibleAt = Date.now() + 60_000;
+      try {
+        const response = await fetch('/api/auth/get-session', { cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) });
+        if (!response.ok || controller.signal.aborted || logoutPending.current) return;
+        const data = await response.json();
+        if (!controller.signal.aborted && !logoutPending.current && data?.session?.updatedAt) {
+          eligibleAt = new Date(data.session.updatedAt).getTime() + SESSION_RENEWAL_SECONDS * 1000;
+        }
+      } catch {
+        // A transport failure does not imply revocation.
+      } finally {
+        pending = false;
+      }
+    };
+    void renew();
+    document.addEventListener('visibilitychange', renew);
+    window.addEventListener('pointerdown', renew, { passive: true });
+    window.addEventListener('keydown', renew, { passive: true });
+    return () => {
+      controller.abort();
+      document.removeEventListener('visibilitychange', renew);
+      window.removeEventListener('pointerdown', renew);
+      window.removeEventListener('keydown', renew);
+    };
+  }, [renewSessionAt]);
 
   // Sign out in one tab → drop the user in every other tab.
   useEffect(() => {
@@ -141,9 +169,10 @@ export function AuthProvider({
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
+        signal: AbortSignal.timeout(30_000),
       });
     } catch {
-      throw new Error('Could not reach StenoType. Check your connection and try again.');
+      throw new Error('Sign-in could not be confirmed. Reload the sign-in page to check your session before trying again.');
     }
 
     if (!res.ok) throw new Error(signInFailure(res.status, await res.json().catch(() => null)));
@@ -155,9 +184,6 @@ export function AuthProvider({
     }
     setUser(signedIn);
 
-    const target =
-      signedIn.role === 'admin' ? '/admin' : '/student/dashboard';
-    window.location.replace(target);
     return signedIn;
   }, []);
 
@@ -181,6 +207,7 @@ export function AuthProvider({
         cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({}),
+        signal: AbortSignal.timeout(30_000),
       });
 
     const attempt = async (url: string) => {

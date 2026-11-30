@@ -124,6 +124,7 @@ model StudentProfile {
 
 
   typingAttempts TypingAttempt[]
+  resultDeletionCutoffs ResultDeletionCutoff[]
 
 
   createdAt DateTime @db.Timestamptz(3) @default(now())
@@ -154,6 +155,7 @@ model Dictation {
   createdBy   User   @relation("DictationCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
 
   typingAttempts TypingAttempt[]
+  resultDeletionCutoffs ResultDeletionCutoff[]
 
   createdAt   DateTime @db.Timestamptz(3)  @default(now())
   updatedAt   DateTime @db.Timestamptz(3)  @updatedAt
@@ -301,4 +303,16 @@ model AbuseBucket {
 model LegacyTypingAttemptArchive {
   id  String @id
   row Json
+}
+
+/// Rejects tickets expiring at or before this cutoff for a deleted result pair.
+model ResultDeletionCutoff {
+  studentId String
+  dictationId String
+  expiresAt DateTime @db.Timestamptz(3)
+  student StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  dictation Dictation @relation(fields: [dictationId], references: [id], onDelete: Cascade)
+
+  @@id([studentId, dictationId])
+  @@index([expiresAt])
 }

@@ -65,7 +65,7 @@ export function AdminDictationsClient({ initial }: { initial: AdminListSeed<Dict
   const [confirmTitle, setConfirmTitle] = useState('');
 
   function beginMutation() {
-    if (active.current) return false;
+    if (active.current || list.refreshing) return false;
     active.current = true;
     setSaving(true);
     setError(null);
@@ -97,6 +97,7 @@ export function AdminDictationsClient({ initial }: { initial: AdminListSeed<Dict
       if (!editingId && !creationKey.current) creationKey.current = Array.from(crypto.getRandomValues(new Uint8Array(18)), byte => byte.toString(16).padStart(2, '0')).join('');
 
       const res = await fetch(url, {
+        signal: AbortSignal.timeout(30_000),
         method,
         headers: {
           'Content-Type': 'application/json',
@@ -121,6 +122,11 @@ export function AdminDictationsClient({ initial }: { initial: AdminListSeed<Dict
       setForm(blankForm);
       list.reload();
     } catch (err) {
+      if (err instanceof DOMException || err instanceof TypeError) {
+        setError('The request ended before the server outcome was confirmed. Check the refreshed list before trying again.');
+        list.reload();
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Failed to save dictation');
     } finally { finishMutation(); }
   };
@@ -131,7 +137,7 @@ export function AdminDictationsClient({ initial }: { initial: AdminListSeed<Dict
     setLoadingEdit(true);
     setError(null);
     try {
-      const response = await fetch(`/api/admin/dictations/${dictation.id}`);
+      const response = await fetch(`/api/admin/dictations/${dictation.id}`, { signal: AbortSignal.timeout(15_000) });
       if (!response.ok) throw new Error();
       const { dictation: details } = await response.json();
       setEditingId(details.id);
@@ -160,6 +166,7 @@ export function AdminDictationsClient({ initial }: { initial: AdminListSeed<Dict
     setDeleting(dictation.id);
     try {
       const res = await fetch(`/api/admin/dictations/${dictation.id}`, {
+        signal: AbortSignal.timeout(30_000),
         method: 'DELETE',
       });
 
@@ -171,6 +178,11 @@ export function AdminDictationsClient({ initial }: { initial: AdminListSeed<Dict
       setToast(`${dictation.title} deleted.`);
       list.reload();
     } catch (err) {
+      if (err instanceof DOMException || err instanceof TypeError) {
+        setError('The request ended before the server outcome was confirmed. Check the refreshed list before trying again.');
+        list.reload();
+        return;
+      }
       setError(
         err instanceof Error ? err.message : 'Failed to delete dictation'
       );
@@ -183,6 +195,7 @@ export function AdminDictationsClient({ initial }: { initial: AdminListSeed<Dict
     if (!beginMutation()) return;
     try {
       const response = await fetch(`/api/admin/dictations/${item.id}`, {
+        signal: AbortSignal.timeout(30_000),
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status, expectedUpdatedAt: item.updatedAt }),
       });
@@ -190,6 +203,11 @@ export function AdminDictationsClient({ initial }: { initial: AdminListSeed<Dict
       setToast(`${item.title} ${status === 'DRAFT' ? 'unpublished' : status === 'ARCHIVED' ? 'archived' : 'published'}.`);
       list.reload();
     } catch (failure) {
+      if (failure instanceof DOMException || failure instanceof TypeError) {
+        setError('The request ended before the server outcome was confirmed. Check the refreshed list before trying again.');
+        list.reload();
+        return;
+      }
       setError(failure instanceof Error ? failure.message : 'Could not update publication.');
     } finally { finishMutation(); }
   };
@@ -197,11 +215,16 @@ export function AdminDictationsClient({ initial }: { initial: AdminListSeed<Dict
   const openPurge = async (item: Dictation) => {
     if (!beginMutation()) return;
     try {
-      const response = await fetch(`/api/admin/dictations/${item.id}`, { cache: 'no-store' });
+      const response = await fetch(`/api/admin/dictations/${item.id}`, { cache: 'no-store', signal: AbortSignal.timeout(15_000) });
       if (!response.ok) throw new Error('Could not read the current result count.');
       setPurge((await response.json()).dictation);
       setConfirmTitle('');
     } catch (failure) {
+      if (failure instanceof DOMException || failure instanceof TypeError) {
+        setError('The request ended before the server outcome was confirmed. Check the refreshed list before trying again.');
+        list.reload();
+        return;
+      }
       setError(failure instanceof Error ? failure.message : 'Could not prepare deletion.');
     } finally { finishMutation(); }
   };
@@ -210,6 +233,7 @@ export function AdminDictationsClient({ initial }: { initial: AdminListSeed<Dict
     if (!purge || confirmTitle !== purge.title || !beginMutation()) return;
     try {
       const response = await fetch(`/api/admin/dictations/${purge.id}`, {
+        signal: AbortSignal.timeout(30_000),
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ confirmTitle, expectedResults: purge._count.typingAttempts }),
       });
@@ -219,6 +243,11 @@ export function AdminDictationsClient({ initial }: { initial: AdminListSeed<Dict
       setPurge(null);
       list.reload();
     } catch (failure) {
+      if (failure instanceof DOMException || failure instanceof TypeError) {
+        setError('The request ended before the server outcome was confirmed. Check the refreshed list before trying again.');
+        list.reload();
+        return;
+      }
       setError(failure instanceof Error ? failure.message : 'Could not delete the dictation.');
     } finally { finishMutation(); }
   };

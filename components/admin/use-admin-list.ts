@@ -44,7 +44,7 @@ export function useAdminList<Row>(resource: 'students' | 'dictations', initial: 
         offset: String((page - 1) * ADMIN_PAGE_SIZE),
       });
       try {
-        const response = await fetch(`/api/admin/${resource}?${params}`, { signal: controller.signal });
+        const response = await fetch(`/api/admin/${resource}?${params}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) });
         if (!response.ok) throw new Error();
         const data = await response.json();
         if (!controller.signal.aborted) {

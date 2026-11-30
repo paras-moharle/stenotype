@@ -73,6 +73,7 @@ export default async function StudentDashboardPage() {
             {availableDictations.map((dictation) => (
               <Link
                 key={dictation.id}
+                prefetch={false}
                 href={`/student/typing?mode=dictation&dictationId=${dictation.id}`}
                 className="card-sheen group rounded-3xl border border-border/70 bg-brand-soft p-5 shadow-card transition-all duration-300  hover:border-brand/30 hover:shadow-pop"
               >
@@ -140,6 +141,7 @@ function ShortcutCard({
 }) {
   return (
     <Link
+      prefetch={false}
       href={href}
       className="card-sheen group rounded-3xl border border-border/70 bg-brand-soft p-5 shadow-card transition-all duration-300  hover:border-brand/30 hover:shadow-pop"
     >

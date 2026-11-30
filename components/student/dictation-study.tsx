@@ -28,7 +28,7 @@ function StudyDialog({ item, practiceHref, onClose }: { item: DictationMetadata;
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch(`/api/dictations/${encodeURIComponent(item.id)}/study`, { signal: controller.signal, cache: 'no-store' })
+    fetch(`/api/dictations/${encodeURIComponent(item.id)}/study`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]), cache: 'no-store' })
       .then(async response => {
         if (!response.ok) throw new Error(response.status === 404 ? 'This dictation is unavailable.' :
           response.status === 401 ? 'Your session expired. Sign in and try again.' : 'Could not open the transcript.');

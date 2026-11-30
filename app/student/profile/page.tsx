@@ -3,11 +3,30 @@ import { StudentHeader } from '@/components/student/student-header';
 import { Mail, User as UserIcon, Shield } from 'lucide-react';
 import { requireStudentPage } from '@/lib/student-session';
 import { db } from '@/lib/db';
+import { measureDbAcquisition } from '@/lib/db-timing';
+
+async function loadStudentProfile() {
+  const started = performance.now();
+  const { user, profile } = await requireStudentPage();
+  const authorized = performance.now();
+  const saved = await measureDbAcquisition(async timing => {
+    const count = await db.typingAttempt.count({ where: { studentId: profile.id } });
+    const finished = performance.now();
+    if (finished - started >= 500) {
+      console.info('[student-profile timing]', {
+        authorizationMs: Math.round(authorized - started),
+        resultCountQueryMs: Math.round(finished - authorized),
+        pgAcquireMs: Math.round(timing.connectionMs),
+        newConnections: timing.newConnections,
+      });
+    }
+    return count;
+  });
+  return { user, saved };
+}
 
 export default async function StudentProfilePage() {
-  const { user, profile } = await requireStudentPage();
-  const saved = await db.typingAttempt.count({ where: { studentId: profile.id } });
-
+  const { user, saved } = await loadStudentProfile();
   const initials = user?.name
     ?.split(' ')
     .map((n) => n[0])

@@ -19,6 +19,7 @@ export function useTypingAlignment(reference: string, typed: string, enabled: bo
   const immediate = useMemo(() => input && !offload ? compute(input) : undefined, [input, offload]);
   const [answer, setAnswer] = useState<{ input: Input; answer: Answer }>();
   const [unavailable, setUnavailable] = useState(false);
+  const [generation, setGeneration] = useState(0);
   const enqueue = useRef<((input: Input | null) => void) | null>(null);
 
   useEffect(() => {
@@ -34,11 +35,23 @@ export function useTypingAlignment(reference: string, typed: string, enabled: bo
     let active: { id: number; input: Input } | null = null;
     let latest: Input | null = null;
     let id = 0;
+    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    const fail = () => {
+      clearTimeout(watchdog);
+      setUnavailable(true);
+    };
     const pump = () => {
       if (active || !latest) return;
       active = { id: ++id, input: latest };
       latest = null;
-      worker.postMessage({ id: active.id, ...active.input });
+      try {
+        worker.postMessage({ id: active.id, ...active.input });
+        // The bounded aligner completes far faster on supported input.
+        // The watchdog handles a worker which never settles its message.
+        watchdog = setTimeout(fail, 5_000);
+      } catch {
+        fail();
+      }
     };
     enqueue.current = (input) => {
       latest = input;
@@ -46,28 +59,23 @@ export function useTypingAlignment(reference: string, typed: string, enabled: bo
     };
     worker.onmessage = ({ data }: MessageEvent<Answer & { id: number }>) => {
       if (!active || active.id !== data.id) return;
+      clearTimeout(watchdog);
       setAnswer({ input: active.input, answer: data });
       active = null;
       pump();
     };
-    worker.onerror = () => setUnavailable(true);
+    worker.onerror = fail;
+    worker.onmessageerror = fail;
     return () => {
       enqueue.current = null;
+      clearTimeout(watchdog);
       worker.terminate();
     };
-  }, [offload, unavailable]);
+  }, [generation, offload, unavailable]);
 
   useEffect(() => {
-    if (!offload || !input) return;
-    if (!unavailable) {
-      enqueue.current?.(input);
-      return;
-    }
-    if (!finished) return;
-    // A missing worker never blocks live input with a large alignment.
-    const timer = setTimeout(() => setAnswer({ input, answer: compute(input) }), 0);
-    return () => clearTimeout(timer);
-  }, [finished, input, offload, unavailable]);
+    if (offload && input && !unavailable) enqueue.current?.(input);
+  }, [generation, input, offload, unavailable]);
 
   const exact = immediate ?? (answer?.input === input ? answer?.answer : undefined);
   const previous = !finished && offload && answer?.input.reference === reference &&
@@ -76,7 +84,11 @@ export function useTypingAlignment(reference: string, typed: string, enabled: bo
     : undefined;
   return {
     alignment: exact?.alignment ?? previous ?? null,
-    pending: Boolean(input && offload && !exact && (!unavailable || finished)),
-    error: exact?.error,
+    pending: Boolean(input && offload && !exact && !unavailable),
+    error: exact?.error ?? (offload && unavailable ? 'worker' : undefined),
+    retry: () => {
+      setUnavailable(false);
+      setGeneration(value => value + 1);
+    },
   };
 }

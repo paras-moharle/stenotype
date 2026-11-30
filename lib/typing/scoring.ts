@@ -236,6 +236,22 @@ export function normalizeText(input: string): string {
   return input.replace(/\s+/g, ' ').trim();
 }
 
+export type ScoringEnvelope = { maxCharacters: number; maxItems: number };
+
+/** Worst-case size of each matrix before identical edges are removed. */
+export function scoringEnvelope(reference: string): ScoringEnvelope {
+  const normalized = normalizeText(reference);
+  return {
+    maxCharacters: Math.max(0, Math.min(MAX_ALIGN_CHARS, Math.floor(MAX_ALIGN_CELLS / (normalized.length + 1)) - 1)),
+    maxItems: Math.max(0, Math.floor(MAX_TOKEN_CELLS / (tokenizeScored(normalized).length + 1)) - 1),
+  };
+}
+
+export function fitsScoringEnvelope(input: string, envelope: ScoringEnvelope): boolean {
+  const normalized = normalizeText(input);
+  return normalized.length <= envelope.maxCharacters && tokenizeScored(normalized).length <= envelope.maxItems;
+}
+
 /**
  * Tokenize normalized text into scored tokens.
  * Words keep internal ' and - (don't, cross-examination);

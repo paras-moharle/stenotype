@@ -326,6 +326,9 @@ test('long custom input keeps the caret and correction responsive while the work
           super(...args);
           this.addEventListener('message', (event) => { if (event.data?.alignment) window.alignmentReplies++; });
         }
+        postMessage(...args) {
+          if (!window.suppressAlignment) super.postMessage(...args);
+        }
       };`,
   });
   await cdp.send('Page.navigate', { url: `${origin}/student/typing?mode=custom` });
@@ -354,6 +357,18 @@ test('long custom input keeps the caret and correction responsive while the work
   geometry = JSON.parse(await cdp.evaluate(readGeometry));
   assert.ok(geometry.current, 'caret remains visible after correction');
   await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await cdp.waitFor("!!document.querySelector('[aria-label=\"Passage coloured by result\"] span')");
+  await cdp.click("Array.from(document.querySelectorAll('button')).find(button => button.textContent.trim() === 'Try again')");
+  await cdp.waitFor("!!document.querySelector('[data-typing-input]')");
+  await cdp.evaluate('window.suppressAlignment = true');
+  await cdp.focus("document.querySelector('[data-typing-input]')");
+  await cdp.send('Input.insertText', { text: typed });
+  await cdp.waitFor(`document.querySelector('[data-typing-input]').value === ${JSON.stringify(typed)}`);
+  await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  const retryComparison = "Array.from(document.querySelectorAll('button')).find(button => button.textContent.trim() === 'Retry comparison')";
+  await cdp.waitFor(`!!(${retryComparison})`);
+  await cdp.evaluate('window.suppressAlignment = false');
+  await cdp.click(retryComparison);
   await cdp.waitFor("!!document.querySelector('[aria-label=\"Passage coloured by result\"] span')");
   await cdp.click("Array.from(document.querySelectorAll('button')).find(button => button.textContent.trim() === 'Try again')");
   await cdp.waitFor("!!document.querySelector('[data-typing-input]')");
@@ -476,6 +491,24 @@ test('authenticated catalog actions load the exact dictation, leaving the active
   assert.equal(await cdp.evaluate("document.body.textContent.includes('Retry evaluation')"), false);
   assert.equal(await cdp.evaluate(`document.body.textContent.includes(${JSON.stringify(transcript)})`), false);
 
+  // Keep the student tab open with its intentionally unsaved text. The
+  // browser would otherwise open a beforeunload confirmation on hard navigation.
+  const debuggerOrigin = new URL(page.webSocketDebuggerUrl.replace(/^ws:/, 'http:')).origin;
+  const adminTab = await fetch(debuggerOrigin + '/json/new?about:blank', { method: 'PUT' }).then(response => response.json());
+  const adminCdp = connect(adminTab.webSocketDebuggerUrl, t);
+  t.after(() => adminCdp.ws.close());
+  await adminCdp.ready;
+  await adminCdp.send('Page.enable');
+  await adminCdp.send('Network.enable');
+  const token = admin.slice(admin.indexOf('=') + 1);
+  await adminCdp.send('Network.setCookie', { name: 'better-auth.session_token', value: token, url: origin, httpOnly: true });
+  await adminCdp.send('Page.navigate', { url: `${origin}/admin/results?q=${encodeURIComponent(title)}` });
+  const deleteButton = "Array.from(document.querySelectorAll('main button')).find(button => button.textContent.trim() === 'Delete result')";
+  await adminCdp.click(deleteButton);
+  await adminCdp.waitFor(`document.querySelector('dialog[open]')?.textContent.includes(${JSON.stringify(title)})`);
+  await adminCdp.click("Array.from(document.querySelectorAll('dialog[open] button')).find(button => button.textContent.trim() === 'Delete result')");
+  await adminCdp.waitFor("document.body.textContent.includes('No results match this view.')");
+  saved = false;
 });
 
 test('public routes fit compact to 4K viewports and theme preference persists', { skip }, async (t) => {

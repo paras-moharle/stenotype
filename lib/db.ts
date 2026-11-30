@@ -1,5 +1,6 @@
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../generated/prisma/client';
+import { TimedPgPool } from './db-timing';
 import { poolConfig, runtimeDatabaseUrl } from './db-config';
 
 // Prisma 7 requires a driver adapter to connect. @prisma/adapter-pg
@@ -17,7 +18,7 @@ const globalForPrisma = globalThis as unknown as {
 export const db =
   globalForPrisma.prisma ??
   new PrismaClient({
-    adapter: new PrismaPg({ connectionString: runtimeDatabaseUrl(), ...poolConfig }),
+    adapter: new PrismaPg(new TimedPgPool({ connectionString: runtimeDatabaseUrl(), ...poolConfig }), { disposeExternalPool: true }),
     // Give interactive transactions more headroom than Prisma's 2s
     // default so a cold Neon connection cannot turn into a P2028.
     transactionOptions: {

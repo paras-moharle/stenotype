@@ -27,7 +27,7 @@ export function useDictationSubmission(submission: Submission | null) {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(attempt),
-          signal: controller.signal,
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
         });
         const payload = await response.json().catch(() => null);
         if (controller.signal.aborted) return;
@@ -42,7 +42,7 @@ export function useDictationSubmission(submission: Submission | null) {
         setSettled({ submission: attempt, retry, result: payload });
       } catch {
         if (!controller.signal.aborted) {
-          setSettled({ submission: attempt, retry, error: 'Could not reach the scoring service. Please try again.' });
+          setSettled({ submission: attempt, retry, error: 'Evaluation could not be confirmed. Retry checks the same submission without creating a second result.' });
         }
       }
     }

@@ -1,63 +1,29 @@
-'use client';
-
-import { Suspense } from 'react';
-import { useSearchParams } from 'next/navigation';
 import TypingClient from '@/components/typing/typing-client';
 import { StudentHeader } from '@/components/student/student-header';
+import { requireStudentPage } from '@/lib/student-session';
+import { loadDictationPractice } from '@/lib/load-dictation-practice';
+import { validDictationId } from '@/lib/dictation-catalog';
 
-type Mode = 'free' | 'dictation' | 'custom';
-
-function StudentTypingContent() {
-  const searchParams = useSearchParams();
-  const dictationId = searchParams.get('dictationId') ?? undefined;
-  const from = searchParams.get('from');
-  const libraryHref = from?.startsWith('/student/dictations?') ? '/student/dictations?' + new URLSearchParams(from.slice('/student/dictations?'.length)) : undefined;
-  const modeParam = searchParams.get('mode');
-
-  const mode: Mode =
-    modeParam === 'custom'
-      ? 'custom'
-      : modeParam === 'free'
-        ? 'free'
-        : modeParam === 'dictation' || dictationId
-          ? 'dictation'
-          : 'free';
+export default async function StudentTypingPage({ searchParams }: {
+  searchParams: Promise<{ dictationId?: string; from?: string; mode?: string }>;
+}) {
+  const { profile } = await requireStudentPage();
+  const { dictationId, from, mode: requestedMode } = await searchParams;
+  const libraryHref = typeof from === 'string' && from.startsWith('/student/dictations?')
+    ? '/student/dictations?' + new URLSearchParams(from.slice('/student/dictations?'.length))
+    : undefined;
+  const mode = requestedMode === 'custom' || requestedMode === 'free'
+    ? requestedMode : requestedMode === 'dictation' || dictationId ? 'dictation' : 'free';
+  const id = typeof dictationId === 'string' && validDictationId(dictationId) ? dictationId : undefined;
+  const initialDictation = mode === 'dictation' && id
+    ? await loadDictationPractice(id, profile.id)
+    : null;
 
   return (
     <div className="min-w-0 space-y-4 pb-8 sm:space-y-5">
-      <StudentHeader
-        title="Typing"
-        description="Practice with your own text, published dictations, or curated passages."
-      />
-      <TypingClient
-        key={JSON.stringify([mode, dictationId])}
-        libraryHref={libraryHref}
-        variant="student"
-        initialMode={mode}
-        initialDictationId={dictationId}
-      />
+      <StudentHeader title="Typing" description="Practice with your own text, published dictations, or curated passages." />
+      <TypingClient key={JSON.stringify([mode, id])} libraryHref={libraryHref}
+        variant="student" initialMode={mode} initialDictationId={id} initialDictation={initialDictation} />
     </div>
-  );
-}
-
-function TypingPageFallback() {
-  return (
-    <div className="space-y-4" aria-label="Loading typing practice">
-      <div className="space-y-2">
-        <div className="h-3 w-24 animate-pulse rounded bg-surface" />
-        <div className="h-8 w-44 animate-pulse rounded-lg bg-surface" />
-        <div className="h-4 w-72 max-w-full animate-pulse rounded bg-surface" />
-      </div>
-      <div className="h-24 animate-pulse rounded-2xl border border-border/70 bg-surface/60" />
-      <div className="h-72 animate-pulse rounded-2xl border border-border/70 bg-surface/60" />
-    </div>
-  );
-}
-
-export default function StudentTypingPage() {
-  return (
-    <Suspense fallback={<TypingPageFallback />}>
-      <StudentTypingContent />
-    </Suspense>
   );
 }
