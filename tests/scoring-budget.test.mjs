@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { align } from '../lib/typing/scoring.ts';
+import { align, scoringEnvelope, fitsScoringEnvelope } from '../lib/typing/scoring.ts';
 
 /*
  * The alignment DP is O(n·m). Two 20,000-character strings pass the
@@ -51,4 +51,20 @@ test('short and medium inputs are unaffected', () => {
   ]) {
     assert.doesNotThrow(() => align(reference, typed));
   }
+});
+
+test('the advertised input envelope bounds both worst-case scoring matrices', () => {
+  const reference = Array.from({ length: 60 }, (_, i) =>
+    'The witness described item ' + i + ' and recalled the document during cross examination.').join(' ');
+  const envelope = scoringEnvelope(reference);
+  const supported = reference.replaceAll('witness', 'witnes other').slice(0, -1) + '!';
+  const exceeds = reference.replaceAll('witness', 'witnes extra extra').slice(0, -1) + '!';
+  assert.equal(fitsScoringEnvelope(supported, envelope), true);
+  assert.doesNotThrow(() => align(reference, supported));
+  assert.equal(fitsScoringEnvelope(exceeds, envelope), false);
+
+  const manyItems = 'a='.repeat(999);
+  const itemBound = scoringEnvelope(manyItems);
+  assert.equal(fitsScoringEnvelope('b;'.repeat(1001), itemBound), false);
+  assert.equal(fitsScoringEnvelope('b;'.repeat(999), itemBound), true);
 });

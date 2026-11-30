@@ -1,5 +1,7 @@
 import type { BetterAuthRateLimitOptions } from 'better-auth';
 
+export const SESSION_RENEWAL_SECONDS = 4 * 60 * 60;
+
 /**
  * Public self-registration is disabled.
  *
@@ -41,6 +43,7 @@ export const rateLimitConfig: BetterAuthRateLimitOptions = {
     // signed in.
     '/get-session': false,
     '/sign-out': false,
+    '/stenotype/sign-out': false,
   },
 };
 

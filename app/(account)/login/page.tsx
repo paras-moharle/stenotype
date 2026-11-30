@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { Eye, EyeOff, ArrowLeft, LogIn } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -13,6 +13,7 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const submitInFlight = useRef(false);
   const [submitting, setSubmitting] = useState(false);
 
   // If already signed in, go to the correct dashboard — never back home.
@@ -28,7 +29,7 @@ export default function LoginPage() {
     const denied = params.get('denied') === '1';
     const signOutFailed = params.get('signout') === 'failed';
 
-    if (signOutFailed) {
+    if (signOutFailed && isAuthenticated) {
       // The session cookie is still alive, so auto-redirecting would
       // silently sign the user back in. Explain instead.
       // The query string is only available after mount, so the notice is
@@ -56,14 +57,16 @@ export default function LoginPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitInFlight.current) return;
+    submitInFlight.current = true;
     setError(null);
     setSubmitting(true);
 
     try {
-      // signIn performs a hard redirect to the dashboard on success.
       await signIn(email, password);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign in failed');
+      submitInFlight.current = false;
       setSubmitting(false);
     }
   };

@@ -75,6 +75,13 @@ test('legacy fixture is archived and valid history survives', {
       'SELECT "id", "wpm", "accuracy" FROM "TypingAttempt" WHERE "studentId" = $1', ['legacy-fixture-student'],
     );
     assert.deepEqual(history.rows, [{ id: 'legacy-fixture-valid-attempt', wpm: 3, accuracy: 100 }]);
+    await assert.rejects(pool.query(
+      'UPDATE "TypingAttempt" SET "dictationId" = NULL WHERE id = $1', ['legacy-fixture-valid-attempt'],
+    ), { code: '23502' });
+    await assert.rejects(pool.query(
+      'UPDATE "TypingAttempt" SET "dictationId" = $2 WHERE id = $1',
+      ['legacy-fixture-valid-attempt', 'missing-test-dictation'],
+    ), { code: '23503' });
   } finally {
     await pool.end();
   }
@@ -97,6 +104,12 @@ test('maintenance coordinates workers and expires only eligible operational data
     await pool.query(`INSERT INTO "user" (id,name,email,role,"updatedAt") VALUES
       ($1,'Test student',$1||'@example.test','student',now()),
       ($2,'Test admin',$2||'@example.test','admin',now())`, [student, admin]);
+    const dictation = nonce + '-dictation';
+    await pool.query('INSERT INTO "StudentProfile" (id, "userId", "updatedAt") VALUES ($1,$1,now())', [student]);
+    await pool.query(`INSERT INTO "Dictation" (id, title, category, "referenceTranscript", "createdById", "updatedAt")
+      VALUES ($1,'Cleanup test','GENERAL','A cleanup fixture.',$2,now())`, [dictation, admin]);
+    await pool.query(`INSERT INTO "ResultDeletionCutoff" ("studentId", "dictationId", "expiresAt")
+      VALUES ($1,$2,now()-interval '1 hour')`, [student, dictation]);
     await pool.query(`INSERT INTO "LoginAttempt" (id,email,"userId",success,"createdAt") VALUES
       ($1,'test@example.test',$6,false,now()-interval '31 days'),
       ($2,'test@example.test',$6,true,now()-interval '29 days'),
@@ -123,9 +136,11 @@ test('maintenance coordinates workers and expires only eligible operational data
     assert.deepEqual(remaining.rows.map(({id})=>id), ['admin-new','detached-new','student-new'].map(login));
     const verification = await pool.query('SELECT id FROM verification WHERE id IN ($1,$2)', [temp,receipt]);
     assert.deepEqual(verification.rows, [{id:receipt}]);
+    assert.equal((await pool.query('SELECT 1 FROM "ResultDeletionCutoff" WHERE "studentId" = $1', [student])).rowCount, 0);
   } finally {
     await pool.query('DELETE FROM "LoginAttempt" WHERE id LIKE $1', [nonce+'-%']);
     await pool.query('DELETE FROM verification WHERE id IN ($1,$2)', [temp,receipt]);
+    await pool.query('DELETE FROM "Dictation" WHERE id = $1', [nonce + '-dictation']);
     await pool.query('DELETE FROM "user" WHERE id IN ($1,$2)', [student,admin]);
     await pool.end();
     if (previous === undefined) delete process.env.DATABASE_URL;

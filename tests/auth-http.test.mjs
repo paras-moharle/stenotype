@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import pg from 'pg';
+import { resultRevision } from '../lib/admin/result-revision.ts';
 import { setTimeout as delay } from 'node:timers/promises';
 
 /**
@@ -60,6 +62,7 @@ test('sign-out clears the cookie and kills the session', { skip }, async () => {
     body: JSON.stringify({ email, password }),
   });
   assert.equal(signIn.status, 200, `sign-in returned ${signIn.status}`);
+  assert.match(signIn.headers.get('server-timing') ?? '', /pg_acquire;dur=[0-9.]+;desc="checkouts=[1-9][0-9]*/);
 
   const cookie = cookieHeader(signIn.headers);
   assert.match(cookie, /better-auth\.session_token=/, 'no session cookie set');
@@ -70,6 +73,32 @@ test('sign-out clears the cookie and kills the session', { skip }, async () => {
   });
   assert.equal(before.status, 200, 'get-session failed');
   assert.ok((await before.json())?.user, 'session should exist after sign-in');
+
+  const database = process.env.STENO_INTEGRATION_DATABASE_URL;
+  if (database && process.env.STENO_DISPOSABLE_DB === 'YES' &&
+      ['localhost', '127.0.0.1'].includes(new URL(database).hostname) &&
+      ['localhost', '127.0.0.1'].includes(new URL(base).hostname)) {
+    const pool = new pg.Pool({ connectionString: database });
+    try {
+      const aged = await pool.query(`
+        UPDATE "session" SET "updatedAt" = now() - interval '1 day', "expiresAt" = now() + interval '6 days'
+        WHERE "userId" = (SELECT id FROM "user" WHERE email = $1)
+        RETURNING "expiresAt"
+      `, [email]);
+      assert.equal(aged.rowCount, 1);
+      const page = await fetch(`${base}/student/dashboard`, { headers: { cookie } });
+      assert.equal(page.status, 200);
+      assert.equal(page.headers.getSetCookie().length, 0);
+      const stored = await pool.query('SELECT "expiresAt" FROM "session" WHERE "userId" = (SELECT id FROM "user" WHERE email = $1)', [email]);
+      assert.equal(+stored.rows[0].expiresAt, +aged.rows[0].expiresAt, 'render must leave renewal eligibility intact');
+      const renewed = await fetch(`${base}/api/auth/get-session`, { headers: { cookie } });
+      assert.equal(renewed.status, 200);
+      assert.match(cookieHeader(renewed.headers), /better-auth\.session_token=/);
+      assert.ok(Date.parse((await renewed.json()).session.expiresAt) > +aged.rows[0].expiresAt);
+    } finally {
+      await pool.end();
+    }
+  }
 
   // 3. Sign out the same way the browser does (JSON body + header).
   const signOut = await fetch(`${base}/api/auth/sign-out`, {
@@ -82,6 +111,7 @@ test('sign-out clears the cookie and kills the session', { skip }, async () => {
     200,
     'sign-out must not return 415 (missing Content-Type) or 500 (P2028)'
   );
+  assert.match(signOut.headers.get('server-timing') ?? '', /pg_acquire;dur=[0-9.]+;desc="checkouts=1 /);
   assert.match(
     signOut.headers.getSetCookie().join('\n'),
     /better-auth\.session_token=;/,
@@ -415,6 +445,35 @@ test('local admin policy, provisioning and idempotent dictation history', {
   const practiceTicket = (await (await call(`/api/dictations?id=${purgeId}`, { cookie: otherStudent })).json()).practice;
   const purgeAttempt = { ...practiceTicket, passageId: purgeId, typed: content.referenceTranscript, elapsedMs: 60_000 };
   assert.equal((await call('/api/attempts', { method: 'POST', cookie: otherStudent, body: purgeAttempt })).status, 200);
+  const historyForPurge = async () => (await (await call(`/api/student/attempts?dictationId=${purgeId}`, { cookie: otherStudent })).json()).attempts;
+  const [saved] = await historyForPurge();
+  const revision = resultRevision({ ...saved, createdAt: new Date(saved.createdAt), submissionKey: practiceTicket.submissionKey });
+  const deleteResult = (cookie, version = revision) => call(`/api/admin/results/${saved.id}`, {
+    method: 'DELETE', cookie, headers: { 'If-Match': `"${version}"` },
+  });
+  assert.equal((await deleteResult(otherStudent)).status, 403);
+  assert.equal((await deleteResult(admin, '0'.repeat(64))).status, 409);
+  const heldTicket = (await (await call(`/api/dictations?id=${purgeId}`, { cookie: otherStudent })).json()).practice;
+  const heldAttempt = { ...purgeAttempt, ...heldTicket };
+  const [deleted, concurrent] = await Promise.all([deleteResult(admin), call('/api/attempts', {
+    method: 'POST', cookie: otherStudent, body: heldAttempt,
+  })]);
+  if (deleted.status === 409) {
+    assert.equal(concurrent.status, 200, 'a replacement can win, but stale confirmation must then fail');
+    const [replacement] = await historyForPurge();
+    assert.equal((await deleteResult(admin, resultRevision({ ...replacement, createdAt: new Date(replacement.createdAt), submissionKey: heldTicket.submissionKey }))).status, 204);
+  } else {
+    assert.equal(deleted.status, 204);
+    assert.equal(concurrent.status, 409, 'a deletion which wins fences a concurrent old ticket');
+  }
+  assert.deepEqual(await historyForPurge(), []);
+  assert.equal((await deleteResult(admin)).status, 204);
+  assert.equal((await call('/api/attempts', { method: 'POST', cookie: otherStudent, body: purgeAttempt })).status, 409);
+  assert.equal((await call('/api/attempts', { method: 'POST', cookie: otherStudent, body: heldAttempt })).status, 409);
+  const afterCutoff = (await (await call(`/api/dictations?id=${purgeId}`, { cookie: otherStudent })).json()).practice;
+  const newSave = await call('/api/attempts', { method: 'POST', cookie: otherStudent, body: { ...purgeAttempt, ...afterCutoff } });
+  assert.equal(newSave.status, 200);
+  assert.equal((await newSave.json()).reference, content.referenceTranscript);
   const purgeDictation = (expectedResults) => call(`/api/admin/dictations/${purgeId}`, {
     method: 'POST', cookie: admin, body: { confirmTitle: content.title, expectedResults },
   });

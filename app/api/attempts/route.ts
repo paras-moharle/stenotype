@@ -114,11 +114,18 @@ export async function POST(request: Request) {
 
     // Score outside the transaction. At persistence, lock only the current
     // publication row so an archive, unpublish or delete cannot race the write.
+    const ticketExpiry = new Date(ticket.expiresAt);
     const rows = await tx.$queryRaw<{ id: string }[]>`
       SELECT "id" FROM "Dictation"
       WHERE "id" = ${passageId} AND "status" = 'PUBLISHED'
         AND "publishedAt" IS NOT DISTINCT FROM ${publication}::timestamptz
         AND "youtubeId" IS NOT DISTINCT FROM ${ticket.youtubeId}::text
+        AND ${ticketExpiry}::timestamptz > clock_timestamp()
+        AND NOT EXISTS (
+          SELECT 1 FROM "ResultDeletionCutoff"
+          WHERE "studentId" = ${gate.profileId} AND "dictationId" = ${passageId}
+            AND "expiresAt" >= ${ticketExpiry}
+        )
       FOR SHARE
     `;
     if (rows.length === 0) return null;
@@ -129,7 +136,7 @@ export async function POST(request: Request) {
     });
     const saved = {
       submissionKey,
-      practiceExpiresAt: new Date(ticket.expiresAt),
+      practiceExpiresAt: ticketExpiry,
       referenceDigest: digest,
       referenceSnapshot: null,
       scoreVersion: 1,

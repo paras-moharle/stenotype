@@ -46,6 +46,12 @@ export async function pruneOperationalRows(loginDays = studentDays, { force = fa
             END
           ORDER BY l."createdAt", l.id LIMIT 1000 FOR UPDATE OF l SKIP LOCKED
         ) RETURNING 1
+      ), expired_cutoffs AS (
+        DELETE FROM "ResultDeletionCutoff" WHERE ("studentId", "dictationId") IN (
+          SELECT "studentId", "dictationId" FROM "ResultDeletionCutoff"
+          WHERE "expiresAt" < now()
+          ORDER BY "expiresAt" LIMIT 100 FOR UPDATE SKIP LOCKED
+        )
       ), temporary AS (
         DELETE FROM "verification" WHERE "id" IN (
           SELECT "id" FROM "verification" WHERE "expiresAt" <= now()

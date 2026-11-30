@@ -3,7 +3,6 @@ import { requireAdminPage } from '@/lib/admin/require-admin';
 import { AdminHeader } from '@/components/admin/admin-header';
 import { AdminStat } from '@/components/admin/admin-stat';
 import { db } from '@/lib/db';
-import { dictationAttemptsWhere } from '@/lib/dictation-history';
 import { formatISTDateTime } from '@/lib/datetime';
 import Link from 'next/link';
 import { Activity } from 'lucide-react';
@@ -13,19 +12,20 @@ export const dynamic = 'force-dynamic';
 export default async function AdminDashboardPage() {
   await requireAdminPage();
   const [
-    totalStudents,
-    activeStudents,
+    [students],
     publishedDictations,
     totalAttempts,
     recentAttempts,
     capacity,
   ] = await Promise.all([
-    db.studentProfile.count(),
-    db.studentProfile.count({ where: { status: 'ACTIVE', user: { banned: false } } }),
+    db.$queryRaw<{ total: number; active: number }[]>`
+      SELECT count(*)::int AS total,
+             count(*) FILTER (WHERE p.status = 'ACTIVE' AND u.banned = false)::int AS active
+      FROM "StudentProfile" p JOIN "user" u ON u.id = p."userId"
+    `,
     db.dictation.count({ where: { status: 'PUBLISHED' } }),
-    db.typingAttempt.count({ where: { ...dictationAttemptsWhere } }),
+    db.typingAttempt.count(),
     db.typingAttempt.findMany({
-      where: { ...dictationAttemptsWhere },
       take: 5,
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       select: {
@@ -64,8 +64,8 @@ export default async function AdminDashboardPage() {
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <AdminStat
           label="Students"
-          value={totalStudents}
-          hint={`${activeStudents} active`}
+          value={students.total}
+          hint={`${students.active} active`}
         />
         <AdminStat label="Dictations" value={publishedDictations} hint="published" />
         <AdminStat label="Attempts" value={totalAttempts} hint="dictation only" />
@@ -76,7 +76,7 @@ export default async function AdminDashboardPage() {
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-semibold">Recent Activity</h2>
           <Link
-            href="/admin/results"
+            prefetch={false} href="/admin/results"
             className="rounded-full border border-brand/20 bg-brand/10 px-3 py-1.5 text-xs font-medium text-brand transition-colors hover:bg-brand/15"
           >
             View all results

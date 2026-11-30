@@ -68,7 +68,7 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
   const [confirmName, setConfirmName] = useState('');
 
   function startAction(message: string) {
-    if (active.current) return false;
+    if (active.current || list.refreshing) return false;
     active.current = true;
     setProgress(message);
     setError(null);
@@ -112,6 +112,7 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
 
     try {
       const res = await fetch('/api/admin/students', {
+        signal: AbortSignal.timeout(30_000),
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(form),
@@ -127,6 +128,11 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
       setForm(blankForm);
       list.reload();
     } catch (err) {
+      if (err instanceof DOMException || err instanceof TypeError) {
+        setError('The request ended before the server outcome was confirmed. Check the refreshed list before trying again.');
+        list.reload();
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Failed to create student');
     } finally { finishAction(); }
   };
@@ -154,6 +160,7 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
     if (!startAction('Updating account…')) return;
     try {
       const response = await fetch(endpoint, {
+        signal: AbortSignal.timeout(30_000),
         method: action === 'update' ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: payload ? JSON.stringify(payload) : undefined,
@@ -167,6 +174,11 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
       setEditing(null);
       list.reload();
     } catch (err) {
+      if (err instanceof DOMException || err instanceof TypeError) {
+        setError('The request ended before the server outcome was confirmed. Check the refreshed list before trying again.');
+        list.reload();
+        return;
+      }
       setError(err instanceof Error ? err.message : 'The account could not be updated.');
     } finally { finishAction(); }
   };
@@ -176,6 +188,7 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
     if (!startAction('Deleting account…')) return;
     try {
       const res = await fetch(`/api/admin/students/${student.id}`, {
+        signal: AbortSignal.timeout(30_000),
         method: 'DELETE',
       });
 
@@ -203,6 +216,7 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
     if (!startAction('Resetting password…')) return;
     try {
       const response = await fetch(`/api/admin/students/${student.id}`, {
+        signal: AbortSignal.timeout(30_000),
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'reset-password', password: resetValue || undefined, expectedCredentialRevision: student.user.updatedAt }),
       });
@@ -213,6 +227,11 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
       setToast(`${student.user.name}: password reset; sessions revoked.`);
       list.reload();
     } catch (failure) {
+      if (failure instanceof DOMException || failure instanceof TypeError) {
+        setError('The request ended before the server outcome was confirmed. Check the refreshed list before trying again.');
+        list.reload();
+        return;
+      }
       setError(failure instanceof Error ? failure.message : 'Could not reset the password.');
     } finally { finishAction(); }
   };
@@ -221,6 +240,7 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
     if (!purge || confirmName !== purge.user.name || !startAction('Deleting account and results…')) return;
     try {
       const response = await fetch(`/api/admin/students/${purge.id}`, {
+        signal: AbortSignal.timeout(30_000),
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'purge', confirmName, expectedResults: purge._count.typingAttempts }),
       });
@@ -232,6 +252,11 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
       setNewCredential('');
       list.reload();
     } catch (failure) {
+      if (failure instanceof DOMException || failure instanceof TypeError) {
+        setError('The request ended before the server outcome was confirmed. Check the refreshed list before trying again.');
+        list.reload();
+        return;
+      }
       setError(failure instanceof Error ? failure.message : 'Could not delete the student.');
     } finally { finishAction(); }
   };

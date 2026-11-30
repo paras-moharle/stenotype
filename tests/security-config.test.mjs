@@ -69,8 +69,9 @@ test('HTTP auth does not expose the generic admin management surface', () => {
   assert.match(source, /status: 404/);
 });
 
-test('logout fallback preserves upstream status and reports exceptions', () => {
+test('authoritative logout preserves endpoint status and reports exceptions', () => {
   const source = fs.readFileSync('app/api/logout/route.ts', 'utf8');
-  assert.match(source, /status: response\.status/);
+  assert.match(source, /status: result\.status/);
   assert.match(source, /status: 503/);
+  assert.doesNotMatch(source, /auth\.api\.(getSession|signOut)\(/);
 });

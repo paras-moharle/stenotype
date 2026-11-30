@@ -1,6 +1,7 @@
 import { requireStudentPage } from '@/lib/student-session';
 import { StudentShell } from '@/components/student/student-shell';
 import { AuthProvider } from '@/lib/auth-provider';
+import { SESSION_RENEWAL_SECONDS } from '@/lib/auth-config';
 
 /**
  * Server-side session + role gate (Better Auth). Runs on every
@@ -25,6 +26,7 @@ export default async function StudentLayout({
 
   return (
     <AuthProvider
+      renewSessionAt={current.session.session.updatedAt.getTime() + SESSION_RENEWAL_SECONDS * 1000}
       // Already resolved on the server: no second session fetch, and no
       // "Sign in" flash before the real name paints.
       initialUser={{

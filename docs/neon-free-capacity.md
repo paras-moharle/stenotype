@@ -34,50 +34,49 @@ reads and backups if transfer grows. No upgrade is automated.
 
 ## Planning model
 
-Use decimal MB. These are assumptions for initial enrollment planning.
+Each student retains one result per practiced dictation. Repeating a
+practice replaces that row. Free and custom practice remain local.
 
-- **2.5 KB per attempt**, including typed text, score snapshot, digest,
-  indexes and overhead allowance. Typed passages approaching the input
-  cap, unique references, or elevated bloat can exceed this.
-- **2 KB per enrolled student** as an initial budget for user, profile,
-  account and current session. Add about **100 KB per student-month**
-  for 2 attempts on each of 20 active days. Add **12 KB per student-month**
-  for one login per active day at 0.6 KB per audit row.
-- **35 KB DB egress per active student-day**, assuming modest dashboard and
-  history reads plus 2 submissions. Full histories, repeated transcript
-  return on replay, TLS/protocol overhead, exports and verification
-  variants can change this. YouTube media does not come from Neon.
-- Compute scenarios assume the marked number of awake hours per day at
-  0.25 CU over 30 days, including the idle tail. Even low transaction
-  rates can keep an endpoint awake if spaced closely. Double these
-  figures at 0.5 CU average. All branch compute shares the project budget.
+The table shows result storage alone at full participation, based on
+approximately **2.65 KB per retained row** in an earlier isolated
+fixture. Multiply by the fraction of pairs practiced for a lower
+occupancy projection. Units are decimal MB.
 
-| Students | Attempts per active day | Attempt MB per active day / month | 30 / 90 / 365 day attempt MB | One month audit MB | Monthly egress MB | Awake h/day → CU-h/month |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 50 | 100 | 0.25 / 5 | 5 / 15 / 60 | 0.6 | 35 | 2 → 15 |
-| 100 | 200 | 0.50 / 10 | 10 / 30 / 120 | 1.2 | 70 | 4 → 30 |
-| 250 | 500 | 1.25 / 25 | 25 / 75 / 300 | 3 | 175 | 6 → 45 |
-| 500 | 1,000 | 2.50 / 50 | 50 / 150 / 600 | 6 | 350 | 10 → 75 |
-| 1,000 | 2,000 | 5.00 / 100 | 100 / 300 / 1,200 | 12 | 700 | 16 → 120 |
+A separate local fixture with 1,000 registered students, 500 dictations and
+12,000 saved results measured 18.8 MB for the result table and its indexes
+(about 1.57 KB per row) at a mean typed text length of 1,085 bytes. Its
+transcript-like text is synthetic and compressible. The table below keeps
+the higher planning allowance. At 50% participation, 1,000 students and
+300 dictations would retain 150,000 rows, or roughly 398 MB at that allowance,
+before references, history and write churn.
 
-Add the database baseline, shared reference storage, enrollment overhead,
-logs, indexes, bloat and migration headroom. Audit MB is cumulative if
-retention stays disabled. For example at 500 students one year is about
-600 MB of attempts and 72 MB of login events before the baseline and
-other overhead. At 1,000, attempts alone exceed the annual Free storage
-cap in this scenario. A 100 CU-hour project allows at most 400 awake
-hours per month at 0.25 CU, about 13.3 hours per day. Holding usage below
-80 CU-hours for headroom reduces that to about 10.7 hours per day.
+| Students | 100 dictations | 200 dictations | 300 dictations | 500 dictations |
+| ---: | ---: | ---: | ---: | ---: |
+| 50 | 13 | 27 | 40 | 66 |
+| 100 | 27 | 53 | 80 | 133 |
+| 250 | 66 | 133 | 199 | 331 |
+| 500 | 133 | 265 | 398 | 663 |
+| 1,000 | 265 | 530 | 795 | 1,325 |
 
-A conservative initial planning band is 50–250 active students at the
-assumed workload, then reassess monthly with actual usage. A 500-student
-rollout needs measured compute headroom and a known history growth rate.
-A 1,000-student rollout needs a lower per-student persisted workload or a
-separately approved retention policy, and a demonstrated compute
-schedule. These are planning bands for active workload, not account
-limits. Keep enrollment and high-volume sessions under manual review
-once project usage reaches 70%. Free and custom practice keep working
-locally without storing results.
+The projections exclude account and login data, shared transcript
+revisions, creation receipts, dead tuples, free space inside relations,
+verification branches and provider restore history. Typed text at the
+high end of supported lengths can increase the mean per row. At 1,000
+students and 300 dictations, full participation would already use
+roughly 795 MB for results alone. The default database write guard
+restricts storage growth at 80% of its 1 GB budget.
+
+Repeated replacement still causes physical writes. Normal autovacuum
+lets PostgreSQL reuse space. A result deletion removes the live record,
+and its ticket cutoff uses one small temporary row per affected pair.
+Deletion does not immediately reclaim space in provider snapshots or
+backup copies.
+
+At 0.25 CU, 100 CU-hours covers roughly 400 awake hours per month,
+including the idle tail. Project usage includes all branches. Check
+storage, compute and transfer in the Neon Console weekly and during
+onboarding. Review at 70% before adding more cohorts. Avoid monitoring
+polls that keep compute awake.
 
 ## Growth policy and controls
 
@@ -96,24 +95,22 @@ locally without storing results.
   result returns HTTP 503 and the typing client retains the text for
   retry in the current tab. There is no writing retry on a background
   schedule and no paid upgrade path.
-- Ordinary traffic occasionally prunes up to 100 expired sessions and
-  100 expired quota windows per run. There is no cron wake-up. The time
-  gate is per process. Concurrent workers skip locked rows. If no
-  traffic comes in, cleanup also stays idle. Quota checks require an
-  atomic database update to share budgets across instances. The
-  application keeps those off session reads, logout and local practice.
-- Recommend **30 days of login audit events** if the owner approves.
-  This preserves a recent operator window while limiting stored PII.
-  Defaults keep all events. `DB_LOGIN_RETENTION_DAYS=30` opts in and
-  prunes at most 100 per batch. Audit insert stores a bounded user agent.
-  The email snapshot has independent value after user deletion.
-- **Detailed attempt history remains indefinite** until explicitly
-  approved. Review a 365-day detail policy only if the measured volume
-  warrants it. Before any approved purge or archive transfer, add and
-  reconcile compact per-student lifetime count, sum WPM, sum accuracy
-  and maximum WPM, with a deterministic cutoff and retry-safe accounting.
-  Keep auditability of transcript versions and explicitly decide
-  whether typed text may be removed. No detail-purge path exists.
+- Ordinary traffic schedules maintenance after the response. The
+  per-process throttle, durable database gate and advisory transaction lock
+  coordinate a daily default. Each batch prunes at most 1,000 expired login
+  events and up to 100 each of expired sessions, quota buckets, temporary
+  non-application verification rows and result deletion cutoffs. There is
+  no scheduled wake-up. Session reads, logout and local practice continue
+  without a shared quota write.
+- Login audit retention defaults to **30 days** for students and detached
+  records and **90 days** for events linked to a current administrator
+  account. Permanent account deletion removes its linked events. Login
+  auditing is best effort and capacity-gated.
+- **One result per pair** is retained until replaced or explicitly deleted.
+  An administrator can delete an individual result. Its cutoff blocks old
+  tickets for eight hours, and the cleanup batch removes the expired marker.
+  See [saved results and maintenance](single-saved-result.md) for lifecycle,
+  overrides and release ordering.
 - **Legacy archive and official references remain retained**. The
   archive may contain typed text. Choose explicit operator-access and
   retention rules. No automatic deletion or compaction runs. Ordinary
@@ -129,8 +126,8 @@ locally without storing results.
 - Attempt submission does a scoped replay read, capacity gate when the
   sample is stale, cross-instance quota update, narrow reference lookup,
   and a transaction to insert the shared reference if absent and write
-  the score. Conflicting attempt keys replay the saved result, including
-  the original transcript. Review this cost under actual concurrency
+  the score. Matching retries replay the saved result, including the original
+  transcript. A conflicting payload or superseded ticket is rejected. Review this cost under actual concurrency
   before trading transaction integrity for fewer operations.
 - Admin dictation listings omit transcripts. The student catalog keeps
   only metadata. History pages select bounded numeric fields and use

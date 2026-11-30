@@ -1,3 +1,4 @@
+import { dbAcquisitionTiming, measureDbAcquisition } from '@/lib/db-timing';
 import { after } from 'next/server';
 import { getStorageCapacity } from '@/lib/db-capacity';
 import { scheduleDatabaseMaintenance } from '@/lib/schedule-database-maintenance';
@@ -30,47 +31,60 @@ async function handlePublicAuth(request: Request) {
     if (!payload.ok) return payload.response;
     const data = payload.data;
     if (data && typeof data === 'object' && 'email' in data && typeof data.email === 'string') {
-      const secret = (await auth.$context).secret;
-      const windowMs = 5 * 60_000;
-      const throttle = () => Response.json({ message: 'Too many sign-in attempts. Try again in a few minutes.' }, {
-        status: 429, headers: { 'Retry-After': String(windowMs / 1000) },
-      });
-      const key = (value: string) => createHmac('sha256', secret).update(value).digest('hex');
-      const vercelIp = process.env.VERCEL === '1'
-        ? request.headers.get('x-vercel-forwarded-for')?.trim()
-        : undefined;
-      if (vercelIp && isIP(vercelIp) && !(await takeSharedQuota(`login-ip:${key(vercelIp)}`, 100, windowMs))) {
-        return throttle();
-      }
-      if (!(await takeSharedQuota(`login:${key(data.email.trim().toLowerCase())}`, 20, windowMs))) {
-        return throttle();
-      }
-      const user = await db.user.findUnique({
-        where: { email: data.email.trim().toLowerCase() },
-        select: { id: true, role: true, updatedAt: true },
-      });
-      const result = await signInSnapshot.run(
-        user ? { id: user.id, updatedAt: user.updatedAt.getTime(), role: user.role } : null,
-        () => handler.POST(request),
-      );
-      scheduleDatabaseMaintenance();
-      if (user && (result.status === 401 || result.status === 403)) {
-        after(async () => {
-          try {
-            if ((await getStorageCapacity()).level === 'restricted') return;
-            // Select by stable ID inside the write. A deleted account cannot
-            // leave a new detached audit row after its deletion has committed.
-            await db.$executeRaw`
-              INSERT INTO "LoginAttempt" ("id", "email", "userId", "success")
-              SELECT gen_random_uuid()::text, email, id, false
-              FROM "user" WHERE id = ${user.id} FOR KEY SHARE
-            `;
-          } catch {
-            // Audit logging cannot change the authentication outcome.
-          }
+      const email = data.email.trim().toLowerCase();
+      return measureDbAcquisition(async timing => {
+        const quotaStarted = performance.now();
+        const secret = (await auth.$context).secret;
+        const windowMs = 5 * 60_000;
+        const throttle = () => Response.json({ message: 'Too many sign-in attempts. Try again in a few minutes.' }, {
+          status: 429, headers: { 'Retry-After': String(windowMs / 1000) },
         });
-      }
-      return result;
+        const key = (value: string) => createHmac('sha256', secret).update(value).digest('hex');
+        const vercelIp = process.env.VERCEL === '1'
+          ? request.headers.get('x-vercel-forwarded-for')?.trim()
+          : undefined;
+        if (vercelIp && isIP(vercelIp) && !(await takeSharedQuota(`login-ip:${key(vercelIp)}`, 100, windowMs))) {
+          return throttle();
+        }
+        if (!(await takeSharedQuota(`login:${key(email)}`, 20, windowMs))) {
+          return throttle();
+        }
+        const lookupStarted = performance.now();
+        const user = await db.user.findUnique({
+          where: { email },
+          select: { id: true, role: true, updatedAt: true },
+        });
+        const admissionStarted = performance.now();
+        const result = await signInSnapshot.run(
+          user ? { id: user.id, updatedAt: user.updatedAt.getTime(), role: user.role } : null,
+          () => handler.POST(request),
+        );
+        const completed = performance.now();
+        scheduleDatabaseMaintenance();
+        if (user && (result.status === 401 || result.status === 403)) {
+          after(async () => {
+            try {
+              if ((await getStorageCapacity()).level === 'restricted') return;
+              // Select by stable ID inside the write. A deleted account cannot
+              // leave a new detached audit row after its deletion has committed.
+              await db.$executeRaw`
+                INSERT INTO "LoginAttempt" ("id", "email", "userId", "success")
+                SELECT gen_random_uuid()::text, email, id, false
+                FROM "user" WHERE id = ${user.id} FOR KEY SHARE
+              `;
+            } catch {
+              // Audit logging cannot change the authentication outcome.
+            }
+          });
+        }
+        const headers = new Headers(result.headers);
+        headers.set('Server-Timing', [
+          ['quota', lookupStarted - quotaStarted],
+          ['account', admissionStarted - lookupStarted],
+          ['admission', completed - admissionStarted],
+        ].map(([name, duration]) => `${name};dur=${Number(duration).toFixed(1)}`).concat(dbAcquisitionTiming(timing)).join(', '));
+        return new Response(result.body, { status: result.status, headers });
+      });
     }
   }
   return request.method === 'GET' ? handler.GET(request) : handler.POST(request);
