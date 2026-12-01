@@ -1,6 +1,6 @@
 import { cache } from 'react';
 import { headers } from 'next/headers';
-import { auth } from './auth';
+import { readSession } from './auth';
 
 /**
  * Per-request session lookup.
@@ -14,10 +14,7 @@ import { auth } from './auth';
  * flag it returns are authoritative, not cached from a previous visit.
  */
 export const getSession = cache(async () => {
-  return auth.api.getSession({
-    headers: await headers(),
-    query: { disableRefresh: true },
-  });
+  return readSession(await headers());
 });
 
 export type CurrentUser = {

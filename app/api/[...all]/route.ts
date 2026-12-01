@@ -7,6 +7,7 @@ import { isIP } from 'node:net';
 import { readJson, rejectCrossOriginMutation } from '@/lib/mutation-request';
 import { takeSharedQuota } from '@/lib/shared-rate-limit';
 import { signInSnapshot } from '@/lib/admitted-sign-in';
+import { newDeviceCookie, readDeviceCookie, serializeDeviceCookie, sessionDeviceCookie } from '@/lib/device-cookie';
 import { db } from '@/lib/db';
 import { auth } from '@/lib/auth';
 import { isPublicAuthPath } from '@/lib/auth-config';
@@ -55,21 +56,22 @@ async function handlePublicAuth(request: Request) {
           select: { id: true, role: true, updatedAt: true },
         });
         const admissionStarted = performance.now();
-        const result = await signInSnapshot.run(
-          user ? { id: user.id, updatedAt: user.updatedAt.getTime(), role: user.role } : null,
-          () => handler.POST(request),
-        );
+        const deviceToken = user?.role === 'student' ? readDeviceCookie(request.headers) ?? newDeviceCookie() : null;
+        const admission = user ? { id: user.id, updatedAt: user.updatedAt.getTime(), role: user.role, deviceToken } : null;
+        const result = await signInSnapshot.run(admission, () => handler.POST(request));
         const completed = performance.now();
         scheduleDatabaseMaintenance();
-        if (user && (result.status === 401 || result.status === 403)) {
+        if (user && (result.status === 401 || result.status === 403 || result.status === 503)) {
+          const failure = await result.clone().json().catch(() => null);
+          const reason = failure?.code === 'DEVICE_LIMIT_REACHED' || failure?.code === 'DEVICE_STORAGE_UNAVAILABLE' ? failure.code : null;
           after(async () => {
             try {
               if ((await getStorageCapacity()).level === 'restricted') return;
               // Select by stable ID inside the write. A deleted account cannot
               // leave a new detached audit row after its deletion has committed.
               await db.$executeRaw`
-                INSERT INTO "LoginAttempt" ("id", "email", "userId", "success")
-                SELECT gen_random_uuid()::text, email, id, false
+                INSERT INTO "LoginAttempt" ("id", "email", "userId", "success", "reason")
+                SELECT gen_random_uuid()::text, email, id, false, ${reason}
                 FROM "user" WHERE id = ${user.id} FOR KEY SHARE
               `;
             } catch {
@@ -78,6 +80,8 @@ async function handlePublicAuth(request: Request) {
           });
         }
         const headers = new Headers(result.headers);
+        if (result.ok && deviceToken) headers.append('Set-Cookie', serializeDeviceCookie(deviceToken));
+        headers.set('Cache-Control', 'private, no-store');
         headers.set('Server-Timing', [
           ['quota', lookupStarted - quotaStarted],
           ['account', admissionStarted - lookupStarted],
@@ -88,7 +92,7 @@ async function handlePublicAuth(request: Request) {
     }
   }
   if (request.method !== 'GET') return handler.POST(request);
-  const result = await handler.GET(request);
+  const result = await sessionDeviceCookie.run(readDeviceCookie(request.headers), () => handler.GET(request));
   const headers = new Headers(result.headers);
   headers.set('Cache-Control', 'private, no-store');
   return new Response(result.body, { status: result.status, headers });

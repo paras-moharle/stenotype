@@ -15,6 +15,7 @@ import { ChoiceMenu } from '@/components/ui/choice-menu';
 import { AdminFilterToolbar } from '@/components/admin/admin-filter-toolbar';
 import { AdminSearch } from '@/components/admin/admin-search';
 import { AdminEmptyState } from '@/components/admin/admin-empty-state';
+import { StudentDevices } from '@/components/admin/student-devices';
 import { Button } from '@/components/ui/button';
 
 type Student = {
@@ -55,6 +56,7 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
   const list = useAdminList<Student>('students', initial);
   const { query, rows: filtered, loading } = list;
   const [showForm, setShowForm] = useState(false);
+  const [showDevices, setShowDevices] = useState(false);
   const [form, setForm] = useState<FormState>(blankForm);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<Student | null>(null);
@@ -83,6 +85,7 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
 
   function openStudent(student: Student) {
     setError(null);
+    setShowDevices(false);
     setOriginal(student);
     setEditing(student);
     setResetValue('');
@@ -452,6 +455,18 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
               <Button type="button" disabled={pending} variant="destructive" onClick={() => {
                 setConfirmName(''); setError(null); setNewCredential(''); setPurge(original ?? editing);
               }}>Delete account and results</Button>
+            </div>
+            <div className="space-y-2 border-t border-border pt-4">
+              <Button type="button" variant="outline" disabled={pending} aria-expanded={showDevices}
+                onClick={() => setShowDevices(value => !value)}>Registered devices</Button>
+              {showDevices && <StudentDevices key={editing.id} studentId={editing.id} onBindingsChanged={active => {
+                const synchronize = (value: Student | null) => value?.id === editing.id ? {
+                  ...value, user: { ...value.user, _count: { sessions: Number(active) } },
+                } : value;
+                setOriginal(synchronize);
+                setEditing(synchronize);
+                list.reload();
+              }} />}
             </div>
             <div className="space-y-2 border-t border-border pt-4">
               <label className="block"><span className="field-label">Replacement password (optional)</span>

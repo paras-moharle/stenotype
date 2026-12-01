@@ -1,5 +1,5 @@
 import { headers } from 'next/headers';
-import { auth } from '@/lib/auth';
+import { readSession } from '@/lib/auth';
 import { db } from '@/lib/db';
 
 /**
@@ -16,10 +16,7 @@ export type UserGate =
   | { ok: false; response: Response };
 
 export async function requireUser(): Promise<UserGate> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableRefresh: true },
-  });
+  const session = await readSession(await headers());
 
   if (!session?.user) {
     return {

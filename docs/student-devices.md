@@ -1,0 +1,15 @@
+# Registered student browsers
+
+Students can register two browsers by default. In Students, open Manage and Registered devices to set a limit from 1 to 10, remove a browser, or reset the registry. Remove enough browsers before lowering a limit below the registration count. Removing or resetting a registration revokes any session bound to it. A browser can register again with valid credentials if a slot is available. Administrators have no registration limit. Sign-in still replaces the previous session for both roles.
+
+The browser keeps a year-long opaque HttpOnly cookie after sign-out. HTTPS uses a Secure host-only cookie. Registration uses a per-account SHA-256 digest of a random browser token. The session digest stays server-side. Clearing cookies, using a different browser profile, or losing access to a browser may require an administrator to free a slot. The browser cookie can be copied by someone with access to it. The policy identifies a browser by possession of its cookie.
+
+Valid credentials are checked before opening the registration transaction. It locks the student account, verifies current eligibility and credential revision, enforces the limit, and inserts the bound session. The existing trigger replaces any previous session inside that transaction. Admin limit changes, removal, and reset use the same account lock. A composite foreign key ties a session to a registration on the same account, and deleting that registration removes the bound session. In restricted storage mode an existing registered browser can still sign in. New registration requires available capacity.
+
+Login History distinguishes a new registration, a sign-in from a registered browser, and a device-limit rejection. These events share existing audit retention and storage rules. Admins see only a short display ID, registration date, last sign-in, and whether the device has an active session.
+
+## Migration and release
+
+The additive migration `20261201120000_student_devices` keeps historical results, audit records, users, and current admin sessions. Students with sessions from before the feature will need to sign in again. A current student session must have the matching browser cookie. Registered device rows live until administrator removal, reset, or account deletion.
+
+Apply the migration to an approved disposable database before starting this build there. The development preflight deliberately rejects a database with a pending migration. Before any production rollout, verify schema and runtime-role access to the new table, back up the database, stop old writers, apply the migration through the approved release process, and activate the compatible app. Old binaries ignore the binding, so block their deployment URLs from authenticating or serving protected sessions. Rehearse rollback on disposable data. A rollback to an older binary requires revoking student sessions before re-enabling it and verifying access through the previous policy. The additive schema can remain during application rollback.

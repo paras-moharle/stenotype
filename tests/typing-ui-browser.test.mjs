@@ -297,20 +297,30 @@ const readGeometry = `(() => {
 const localStudent = URL_UNDER_TEST && ['localhost', '127.0.0.1', '[::1]'].includes(new URL(URL_UNDER_TEST).hostname)
   && process.env.SMOKE_EMAIL && process.env.SMOKE_PASSWORD;
 
+let studentDeviceCookie;
+async function setStudentCookies(browser, auth, origin) {
+  const cookies = auth.headers.getSetCookie();
+  assert.ok(cookies.some(line => line.includes('better-auth.session_token=')), 'student session cookie was issued');
+  const device = cookies.find(line => /^(?:__Host-)?stenotype\.device=/.test(line));
+  assert.ok(device, 'student device cookie was issued');
+  studentDeviceCookie = device.split(';')[0];
+  for (const cookie of cookies) {
+    const pair = cookie.split(';')[0];
+    const [name, ...value] = pair.split('=');
+    await browser.send('Network.setCookie', { name, value: value.join('='), url: origin, httpOnly: /; *HttpOnly/i.test(cookie) });
+  }
+}
+
 test('long custom input keeps the caret and correction responsive while the worker scores', {
   skip: skip || (!localStudent && 'requires local URL and seeded student credentials'),
 }, async (t) => {
   const origin = new URL(URL_UNDER_TEST).origin;
   const auth = await fetch(`${origin}/api/auth/sign-in/email`, {
     method: 'POST',
-    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    headers: { Origin: origin, 'Content-Type': 'application/json', ...(studentDeviceCookie && { Cookie: studentDeviceCookie }) },
     body: JSON.stringify({ email: process.env.SMOKE_EMAIL, password: process.env.SMOKE_PASSWORD }),
   });
   assert.equal(auth.status, 200);
-  const cookie = auth.headers.getSetCookie().find((line) => line.includes('better-auth.session_token='));
-  assert.ok(cookie, 'student session cookie was issued');
-  const [name, ...value] = cookie.split(';')[0].split('=');
-
   const { proc, page } = await launchChrome();
   const cdp = connect(page.webSocketDebuggerUrl, t);
   t.after(() => { cdp.ws.close(); proc.kill('SIGKILL'); });
@@ -318,7 +328,7 @@ test('long custom input keeps the caret and correction responsive while the work
   await cdp.send('Page.enable');
   await cdp.send('Runtime.enable');
   await cdp.send('Network.enable');
-  await cdp.send('Network.setCookie', { name, value: value.join('='), url: origin });
+  await setStudentCookies(cdp, auth, origin);
   await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
     source: `window.alignmentReplies = 0; const OriginalWorker = window.Worker;
       window.Worker = class extends OriginalWorker {
@@ -1040,15 +1050,12 @@ test('custom practice preserves the applied passage when a draft is cancelled or
   await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   const origin = new URL(URL_UNDER_TEST).origin;
   const auth = await fetch(origin + '/api/auth/sign-in/email', {
-    method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+    method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json', ...(studentDeviceCookie && { Cookie: studentDeviceCookie }) },
     body: JSON.stringify({ email: process.env.SMOKE_EMAIL, password: process.env.SMOKE_PASSWORD }),
   });
   assert.equal(auth.status, 200);
-  const cookie = auth.headers.getSetCookie().find(line => line.includes('better-auth.session_token='));
-  assert.ok(cookie);
-  const [name, ...value] = cookie.split(';')[0].split('=');
   await browser.send('Network.enable');
-  await browser.send('Network.setCookie', { name, value: value.join('='), url: origin });
+  await setStudentCookies(browser, auth, origin);
   const button = label => `Array.from(document.querySelectorAll('button')).find(button => button.textContent.trim() === ${JSON.stringify(label)})`;
   const text = 'The clerk arranged the finance/legal documents before each witness entered the room.';
   const screenshots = process.env.STENO_QA_SCREENSHOTS;
@@ -1235,6 +1242,20 @@ test('admin filters and action popovers support keyboard and narrow viewports', 
   await cdp.waitFor("document.querySelector('[aria-label=\"Access status\"]')?.dataset.choiceReady === 'true'");
   const studentMenu = `document.querySelector('[aria-label="More actions for ${studentName}"]')`;
   await cdp.waitFor(`!!(${studentMenu})`);
+  const manage = `Array.from((${studentMenu}).parentElement.querySelectorAll('button')).find(button => button.textContent === 'Manage')`;
+  await cdp.click(manage);
+  const deviceButton = "Array.from(document.querySelectorAll('dialog[open] button')).find(button => button.textContent === 'Registered devices')";
+  await cdp.click(deviceButton);
+  await cdp.waitFor(`document.querySelector('[aria-label="Device settings"]')?.textContent.includes('No registered devices.')`);
+  const limit = `document.querySelector('[aria-label="Device settings"] input[type=number]')`;
+  await cdp.focus(limit);
+  await cdp.evaluate(`${limit}.select(); true`);
+  await cdp.send('Input.insertText', { text: '3' });
+  await cdp.click("Array.from(document.querySelectorAll('dialog[open] button')).find(button => button.textContent === 'Save device limit')");
+  await cdp.waitFor("document.querySelector('dialog[open]')?.textContent.includes('Device limit saved.')");
+  assert.equal(await cdp.evaluate(`${limit}.value`), '3');
+  await cdp.click("Array.from(document.querySelectorAll('dialog[open] button')).find(button => button.textContent === 'Cancel')");
+  await cdp.waitFor("!document.querySelector('dialog[open]')");
   await cdp.evaluate(`(${studentMenu}).scrollIntoView({block:'end'})`);
   await cdp.focus(studentMenu);
   await cdp.click(studentMenu);

@@ -1,24 +1,22 @@
-import { APIError, createAuthEndpoint } from 'better-auth/api';
+import { createAuthEndpoint } from 'better-auth/api';
 import { deleteSessionCookie } from 'better-auth/cookies';
 import { after } from 'next/server';
-import { lockStudentAccount } from './student-account-lock';
 import { signInSnapshot } from './admitted-sign-in';
 import { developmentOrigins, exactOrigin } from './auth-origins';
 import { betterAuth } from 'better-auth';
-import { prismaAdapter } from 'better-auth/adapters/prisma';
+import { deviceAuthAdapter } from './device-auth-adapter';
+import { readDeviceCookie, sessionDeviceCookie } from './device-cookie';
 import { admin } from 'better-auth/plugins';
 import { db } from './db';
 import { getStorageCapacity } from './db-capacity';
 import { rateLimitConfig, SESSION_RENEWAL_SECONDS, signUpPolicy } from './auth-config';
 
-// The trigger replaces the prior session atomically. Admission below
-// checks that the account still matches the credentials just verified.
+// The adapter admits verified devices and the database trigger replaces
+// the prior session inside the same transaction.
 export const auth = betterAuth({
   baseURL: exactOrigin(process.env.BETTER_AUTH_URL),
   trustedOrigins: developmentOrigins(),
-  database: prismaAdapter(db, {
-    provider: 'postgresql',
-  }),
+  database: deviceAuthAdapter,
 
   emailAndPassword: {
     enabled: true,
@@ -34,6 +32,9 @@ export const auth = betterAuth({
     // (updateAge) so an active user is not kicked mid-test.
     expiresIn: 60 * 60 * 24 * 7,
     updateAge: SESSION_RENEWAL_SECONDS,
+    additionalFields: {
+      deviceDigest: { type: 'string', required: false, input: false, returned: false },
+    },
     // Cookie cache DISABLED: with it on, get-session trusts a
     // signed cookie for up to 5 minutes without hitting the DB,
     // so banned/revoked users keep access and a second device
@@ -62,7 +63,16 @@ export const auth = betterAuth({
           method: 'POST', requireHeaders: true,
         }, async (ctx) => {
           const token = await ctx.getSignedCookie(ctx.context.authCookies.sessionToken.name, ctx.context.secret);
-          if (token) await db.session.deleteMany({ where: { token } });
+          if (token) {
+            const device = readDeviceCookie(ctx.headers);
+            await db.$executeRaw`
+              DELETE FROM "session" s USING "user" u
+              WHERE s."token" = ${token} AND s."userId" = u."id"
+                AND (u."role" = 'admin' OR s."deviceDigest" = encode(
+                  sha256(convert_to('stenotype/device/v1:' || u."id" || ':' || ${device}::text, 'UTF8')), 'hex'
+                ))
+            `;
+          }
           deleteSessionCookie(ctx);
           return ctx.json({ success: true });
         }),
@@ -78,42 +88,16 @@ export const auth = betterAuth({
   databaseHooks: {
     session: {
       create: {
-        async before(session) {
-          const snapshot = signInSnapshot.getStore();
-          if (snapshot === undefined) return;
-          if (!snapshot || snapshot.id !== session.userId) throw new APIError('UNAUTHORIZED', { message: 'Invalid email or password.' });
-          if (snapshot.role !== 'student') return;
-          const profile = await db.studentProfile.findUnique({
-            where: { userId: session.userId }, select: { status: true },
-          });
-          if (profile?.status !== 'ACTIVE') {
-            throw new APIError('FORBIDDEN', { code: 'STUDENT_INELIGIBLE', message: 'Student access is unavailable.' });
-          }
-        },
         async after(session) {
-          const snapshot = signInSnapshot.getStore();
-          if (snapshot?.role === 'student' && snapshot.id === session.userId) {
-            const admitted = await db.$transaction(async tx => {
-              const user = await lockStudentAccount(tx, session.userId);
-              const profile = await tx.studentProfile.findUnique({
-                where: { userId: session.userId }, select: { status: true },
-              });
-              if (user && !user.banned && user.updatedAt.getTime() === snapshot.updatedAt && profile?.status === 'ACTIVE') {
-                return true;
-              }
-              await tx.session.deleteMany({ where: { id: session.id, userId: session.userId } });
-              return false;
-            });
-            if (!admitted) throw new APIError('FORBIDDEN', { code: 'STUDENT_INELIGIBLE', message: 'Student access is unavailable.' });
-          }
-
+          const device = signInSnapshot.getStore()?.deviceEvent;
           after(async () => {
             try {
               if ((await getStorageCapacity()).level === 'restricted') return;
               await db.$executeRaw`
-                INSERT INTO "LoginAttempt" ("id", "email", "userId", "success", "ipAddress", "userAgent")
+                INSERT INTO "LoginAttempt" ("id", "email", "userId", "success", "ipAddress", "userAgent", "deviceId", "reason")
                 SELECT gen_random_uuid()::text, "email", "id", true,
-                       ${session.ipAddress?.slice(0, 64) ?? null}, ${session.userAgent?.slice(0, 512) ?? null}
+                       ${session.ipAddress?.slice(0, 64) ?? null}, ${session.userAgent?.slice(0, 512) ?? null},
+                       ${device?.id ?? null}, ${device ? device.isNew ? 'DEVICE_NEW' : 'DEVICE_RECOGNIZED' : null}
                 FROM "user" WHERE "id" = ${session.userId} FOR KEY SHARE
               `;
             } catch {
@@ -125,6 +109,13 @@ export const auth = betterAuth({
     },
   },
 });
+
+export function readSession(headers: Headers) {
+  return sessionDeviceCookie.run(readDeviceCookie(headers), () => auth.api.getSession({
+    headers,
+    query: { disableRefresh: true },
+  }));
+}
 
 export type Session = typeof auth.$Infer.Session;
 export type User = typeof auth.$Infer.Session.user;

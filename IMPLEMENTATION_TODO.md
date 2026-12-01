@@ -53,7 +53,7 @@ Administrator HTTP tests exercised creation, edits, email changes, ban/restore, 
 
 ## Hydrogen audit and Phase 3 checkpoint
 
-Local candidate work lives in `/home/paras/Work/stenotype-workspace-boundaries` on `fix/workspace-boundaries`. The comparison checkpoint is `b261bbf`. The separate checkout at `/home/paras/Projects/stenotype-fixes` is on `fix/reliability-v3`.
+The permanent candidate checkout is `/home/paras/Downloads/stenotype-fixes` on `fix/workspace-boundaries`. The comparison checkpoint is `b261bbf`. The separate checkout at `/home/paras/Projects/stenotype-fixes` is on `fix/reliability-v3`.
 
 | Finding | Disposition | Evidence |
 |---|---|---|
@@ -75,6 +75,8 @@ Warm HTTP observations used 24 alternating requests per build and the same synth
 
 Final local verification passed TypeScript, ESLint, production builds, Prisma validation and schema drift checks, the legacy fixture, 205 offline tests, 3 PostgreSQL tests, 3 authenticated HTTP tests, 4 Chromium smoke tests, 11 throttled Chromium tests, and the capacity test. The offline run gated 18 cases. The corresponding dedicated runs had zero skips. The high and critical dependency audit found no known advisories.
 
-## Deferred to Phase 4
+## Phase 4
 
-- [ ] Design secure persistent device cookies, atomic device and session binding, configurable student device limits with a default of two, unlimited administrator devices, device reset/removal and device-related audit and anomaly signals.
+- [x] Implement persistent browser registration, configurable student limits, atomic session binding, administrator removal and reset, and device events in Login History. See [registered student browsers](docs/student-devices.md).
+- [x] Verify Phase 4 on disposable PostgreSQL 17. TypeScript, ESLint, production builds, migration and drift checks, 205 offline tests, 3 PostgreSQL tests, 3 authenticated HTTP tests, 4 Chromium smoke tests, 11 throttled Chromium tests, and the capacity suite passed. Restricted storage blocked new registration while a recognized browser could sign in. HTTPS cookie attributes passed a focused check.
+- [ ] Rehearse migration and deployment in an approved hosted Preview. Retire old writers before release.

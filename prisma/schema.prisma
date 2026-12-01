@@ -75,6 +75,7 @@ model User {
   sessions     Session[]
   accounts     Account[]
   loginAttempts LoginAttempt[]
+  studentDevices StudentDevice[]
 
   @@map("user")
 }
@@ -83,10 +84,8 @@ model User {
 // ============================================================
 // LOGIN AUDIT LOG
 // ============================================================
-// Successful sign-ins are recorded so the admin can see who signed in,
-// when, and from where. Failed attempts are not captured yet: Better
-// Auth exposes no reliable failure hook, so `success` is currently
-// always true. Written by the auth hooks in lib/auth.ts.
+// The auth hooks and public auth route record admitted sign-ins and
+// attributable rejected attempts. Existing retention and capacity policies apply.
 //
 
 model LoginAttempt {
@@ -98,6 +97,7 @@ model LoginAttempt {
   ipAddress String?
   userAgent String?
   reason    String?
+  deviceId  String? // Retain the display ID in history after removal.
 
   createdAt DateTime @db.Timestamptz(3) @default(now())
 
@@ -118,6 +118,7 @@ model StudentProfile {
   phone  String?
   status StudentStatus @default(ACTIVE)
   notes  String?
+  deviceLimit Int @default(2)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -254,8 +255,22 @@ model Session {
   impersonatedBy String?
   userId         String @unique
   user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceDigest   String?
+  device         StudentDevice? @relation(fields: [userId, deviceDigest], references: [userId, digest], onDelete: Cascade)
 
   @@map("session")
+}
+
+model StudentDevice {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  digest     String
+  createdAt  DateTime @db.Timestamptz(3) @default(now())
+  lastUsedAt DateTime @db.Timestamptz(3) @default(now())
+  sessions   Session[]
+
+  @@unique([userId, digest])
 }
 
 model Account {

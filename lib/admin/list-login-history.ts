@@ -36,7 +36,7 @@ export async function listLoginHistoryPage(params: URLSearchParams, limit: numbe
   const rows = await db.loginAttempt.findMany({
     ...pagination.query,
     take: pagination.limit + 1,
-    select: { id: true, email: true, createdAt: true, success: true, ipAddress: true },
+    select: { id: true, email: true, createdAt: true, success: true, ipAddress: true, reason: true, deviceId: true },
   });
   return { rows: rows.slice(0, pagination.limit), page: pagination.page, more: rows.length > pagination.limit };
 }

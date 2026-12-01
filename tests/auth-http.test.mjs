@@ -49,6 +49,9 @@ const cookieHeader = (headers) =>
 // Better Auth rejects state-changing requests that arrive without an
 // Origin header (CSRF protection). Browsers always send one, so the
 // test must too.
+const deviceCookie = headers => headers.getSetCookie().find(value => /^(?:__Host-)?stenotype\.device=/.test(value))?.split(';')[0];
+let seedDeviceCookie;
+
 const jsonHeaders = {
   'Content-Type': 'application/json',
   Origin: base,
@@ -67,12 +70,28 @@ test('sign-out clears the cookie and kills the session', { skip }, async () => {
   const cookie = cookieHeader(signIn.headers);
   assert.match(cookie, /better-auth\.session_token=/, 'no session cookie set');
 
+  seedDeviceCookie = deviceCookie(signIn.headers);
+  assert.ok(seedDeviceCookie, 'student sign-in issues a device cookie');
+  const deviceHeader = signIn.headers.getSetCookie().find(value => value.startsWith(seedDeviceCookie));
+  assert.match(deviceHeader, /HttpOnly/);
+  assert.match(deviceHeader, /SameSite=Lax/);
+  assert.match(deviceHeader, /Max-Age=31536000/);
+  const sessionOnly = cookie.split('; ').find(value => value.includes('session_token='));
+  const mismatch = await fetch(base + '/api/auth/get-session', { headers: { cookie: sessionOnly } });
+  assert.equal(mismatch.status, 200);
+  assert.equal(await mismatch.json(), null);
+  const guest = await fetch(base + '/', { headers: { cookie: seedDeviceCookie }, redirect: 'manual' });
+  assert.equal(guest.status, 200);
+  assert.match(guest.headers.get('cache-control'), /s-maxage=60/);
+
   // 2. The session is alive.
   const before = await fetch(`${base}/api/auth/get-session`, {
     headers: { cookie },
   });
   assert.equal(before.status, 200, 'get-session failed');
-  assert.ok((await before.json())?.user, 'session should exist after sign-in');
+  const authenticated = await before.json();
+  assert.ok(authenticated?.user, 'session should exist after sign-in');
+  assert.ok(!Object.hasOwn(authenticated.session, 'deviceDigest'), 'the device digest is server-only');
 
   const database = process.env.STENO_INTEGRATION_DATABASE_URL;
   if (database && process.env.STENO_DISPOSABLE_DB === 'YES' &&
@@ -127,6 +146,7 @@ test('sign-out clears the cookie and kills the session', { skip }, async () => {
   );
 
   // 4. The session is dead — this is what "logout is broken" means.
+  assert.equal(deviceCookie(signOut.headers), undefined, 'sign-out keeps the registered browser cookie');
   const after = await fetch(`${base}/api/auth/get-session`, {
     headers: { cookie },
   });
@@ -160,8 +180,9 @@ test('local admin policy, provisioning and idempotent dictation history', {
     return response;
   }
 
-  async function signInResponse(email, password) {
-    const request = () => call('/api/auth/sign-in/email', { method: 'POST', body: { email, password } });
+  let browserCookie;
+  async function signInResponse(email, password, device = email === process.env.SMOKE_EMAIL ? seedDeviceCookie : browserCookie) {
+    const request = () => call('/api/auth/sign-in/email', { method: 'POST', cookie: device, body: { email, password } });
     let response = await request();
     if (await waitForSignInWindow(response)) response = await request();
     return response;
@@ -170,6 +191,8 @@ test('local admin policy, provisioning and idempotent dictation history', {
   async function signIn(email, password) {
     const response = await signInResponse(email, password);
     assert.equal(response.status, 200);
+    if (email === process.env.SMOKE_EMAIL) seedDeviceCookie = deviceCookie(response.headers) ?? seedDeviceCookie;
+    else browserCookie = deviceCookie(response.headers) ?? browserCookie;
     return cookieHeader(response.headers);
   }
 
@@ -513,6 +536,51 @@ test('local admin policy, provisioning and idempotent dictation history', {
   assert.deepEqual(await (await upload()).json(), receipts[0]);
   assert.equal((await call(`/api/admin/dictations/${purgeId}`, { cookie: admin })).status, 404);
 
+  const registryPath = studentPath + '/devices';
+  const registry = async () => {
+    const response = await call(registryPath, { cookie: admin });
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.ok(data.devices.every(device => !Object.hasOwn(device, 'digest')));
+    return data;
+  };
+  const manageDevices = (body) => call(registryPath, { method: 'POST', cookie: admin, body });
+  assert.equal((await call(registryPath, { cookie: finalCookie })).status, 403);
+  assert.equal((await call(registryPath, {
+    method: 'POST', cookie: admin, headers: { Origin: 'https://invalid.example' }, body: { action: 'reset' },
+  })).status, 403);
+  const initialRegistry = await registry();
+  assert.equal(initialRegistry.limit, 2);
+  assert.equal(initialRegistry.devices.length, 1, 'repeated password sign-ins reused the same browser registration');
+  assert.equal(initialRegistry.devices[0].active, true);
+
+  // Simultaneous new browsers compete for the one remaining slot.
+  const newLogins = await Promise.all([
+    signInResponse(nextEmail, finalPassword, ''),
+    signInResponse(nextEmail, finalPassword, ''),
+  ]);
+  assert.deepEqual(newLogins.map(response => response.status).sort(), [200, 403]);
+  const denied = newLogins.find(response => response.status === 403);
+  assert.equal((await denied.json()).code, 'DEVICE_LIMIT_REACHED');
+  assert.equal(deviceCookie(denied.headers), undefined);
+  const accepted = newLogins.find(response => response.status === 200);
+  const secondBrowser = cookieHeader(accepted.headers);
+  assert.equal((await call('/api/student/attempts', { cookie: finalCookie })).status, 401);
+  assert.equal((await call('/api/student/attempts', { cookie: secondBrowser })).status, 200);
+  const registered = await registry();
+  assert.equal(registered.devices.length, 2);
+  assert.equal(registered.devices.filter(device => device.active).length, 1);
+  assert.equal((await manageDevices({ action: 'limit', limit: 1, expectedLimit: 2 })).status, 409);
+  const activeDevice = registered.devices.find(device => device.active);
+  assert.equal((await manageDevices({ action: 'remove', deviceId: activeDevice.id })).status, 200);
+  assert.equal((await call('/api/student/attempts', { cookie: secondBrowser })).status, 401);
+  assert.equal((await manageDevices({ action: 'limit', limit: 1, expectedLimit: 2 })).status, 200);
+  assert.equal((await manageDevices({ action: 'limit', limit: 3, expectedLimit: 2 })).status, 409);
+  const signedInAgain = await signIn(nextEmail, finalPassword);
+  assert.equal((await manageDevices({ action: 'reset' })).status, 200);
+  assert.equal((await call('/api/student/attempts', { cookie: signedInAgain })).status, 401);
+  assert.deepEqual(await registry(), { limit: 1, devices: [] });
+
   const purgeStudent = (expectedResults) => call(studentPath, {
     method: 'POST', cookie: admin, body: { action: 'purge', confirmName: 'Newer Name', expectedResults },
   });
@@ -526,7 +594,7 @@ test('local admin policy, provisioning and idempotent dictation history', {
 test('concurrent local sign-ins leave one usable session', { skip: !localSuite ? 'requires a loopback URL and seeded student credentials' : false }, async () => {
   const requestPair = () => Promise.all([1, 2].map(() => fetch(`${base}/api/auth/sign-in/email`, {
     method: 'POST',
-    headers: jsonHeaders,
+    headers: { ...jsonHeaders, ...(seedDeviceCookie && { Cookie: seedDeviceCookie }) },
     body: JSON.stringify({ email, password }),
   })));
   let attempts = await requestPair();

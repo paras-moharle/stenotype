@@ -3,7 +3,7 @@ import { cache } from 'react';
 import { redirect } from 'next/navigation';
 import { getCurrentUser } from '@/lib/session';
 import { headers } from 'next/headers';
-import { auth } from '@/lib/auth';
+import { readSession } from '@/lib/auth';
 
 import { rejectCrossOriginMutation } from '@/lib/mutation-request';
 
@@ -17,10 +17,7 @@ export async function requireAdmin(request?: Request): Promise<AdminGate> {
     const rejection = rejectCrossOriginMutation(request);
     if (rejection) return { ok: false, response: rejection };
   }
-  const session = await measureAuthGate(async () => auth.api.getSession({
-    headers: await headers(),
-    query: { disableRefresh: true },
-  }));
+  const session = await measureAuthGate(async () => readSession(await headers()));
 
   if (!session?.user) {
     return {

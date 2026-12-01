@@ -10,7 +10,14 @@ import { ChoiceMenu } from '@/components/ui/choice-menu';
 import { Button } from '@/components/ui/button';
 import { formatISTDateTime } from '@/lib/datetime';
 
-type Login = { id: string; email: string; createdAt: string; success: boolean; ipAddress: string | null };
+type Login = { id: string; email: string; createdAt: string; success: boolean; ipAddress: string | null; reason: string | null; deviceId: string | null };
+
+const deviceEvents: Record<string, string> = {
+  DEVICE_NEW: 'New browser registered',
+  DEVICE_RECOGNIZED: 'Registered browser',
+  DEVICE_LIMIT_REACHED: 'Blocked by device limit',
+  DEVICE_STORAGE_UNAVAILABLE: 'Device registration unavailable',
+};
 
 export function LoginHistoryClient({ filters, rows, page, more }: {
   filters: { student: string; email: string; success: string };
@@ -45,7 +52,11 @@ export function LoginHistoryClient({ filters, rows, page, more }: {
         <AdminTable rows={rows} rowKey={(row) => row.id} columns={[
           { key: 'email', header: 'Account', render: (row) => row.email },
           { key: 'time', header: 'Date and time', render: (row) => formatISTDateTime(row.createdAt) },
-          { key: 'status', header: 'Outcome', render: (row) => <span className={`badge ${row.success ? 'badge-success' : 'badge-danger'}`}>{row.success ? 'Successful' : 'Failed'}</span> },
+          { key: 'status', header: 'Outcome', render: (row) => <><span className={`badge ${row.success ? 'badge-success' : 'badge-danger'}`}>{row.success ? 'Successful' : 'Failed'}</span>
+            {row.reason && deviceEvents[row.reason] && <p className="mt-1 text-xs text-muted-foreground">
+              {deviceEvents[row.reason]}{row.deviceId && ' · ' + row.deviceId.slice(0, 8)}
+            </p>}
+          </> },
           { key: 'ip', header: 'IP address', render: (row) => row.ipAddress ?? '—' },
         ]} />
       )}
