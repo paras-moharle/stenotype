@@ -5,6 +5,7 @@ import { getStorageCapacity } from './db-capacity';
 import { lockStudentAccount } from './student-account-lock';
 import { signInSnapshot } from './admitted-sign-in';
 import { deviceDigest, sessionDeviceCookie } from './device-cookie';
+import { deviceLabels } from './device-labels';
 
 export const deviceAuthAdapter: ReturnType<typeof prismaAdapter> = options => {
   const config = { provider: 'postgresql' } as const;
@@ -23,12 +24,14 @@ export const deviceAuthAdapter: ReturnType<typeof prismaAdapter> = options => {
     }): Promise<R> {
       if (input.model !== 'session') return adapter.create<T, R>(input);
       const admission = signInSnapshot.getStore();
-      const { userId } = input.data as { userId?: unknown };
+      const { userId, userAgent } = input.data as { userId?: unknown; userAgent?: unknown };
       if (!admission || admission.id !== userId) throw ineligible();
       if (admission.role === 'admin') return adapter.create<T, R>(input);
       if (admission.role !== 'student' || !admission.deviceToken) throw ineligible();
 
       const digest = deviceDigest(admission.id, admission.deviceToken);
+      // Coarse display labels never take part in recognizing a browser.
+      const labels = deviceLabels(typeof userAgent === 'string' ? userAgent : '');
       // Run the cached capacity check outside the transaction. A known
       // device can still sign in when new registry entries are blocked.
       const mayRegister = await getStorageCapacity()
@@ -43,21 +46,27 @@ export const deviceAuthAdapter: ReturnType<typeof prismaAdapter> = options => {
         if (profile?.status !== 'ACTIVE') throw ineligible();
 
         const key = { userId_digest: { userId: account.id, digest } };
-        const known = await tx.studentDevice.findUnique({ where: key, select: { id: true } });
+        const [activity] = await tx.$queryRaw<{ knownId: string | null; lastId: string | null; replaced: boolean }[]>`
+          SELECT
+            (SELECT id FROM "StudentDevice" WHERE "userId" = ${account.id} AND digest = ${digest}) AS "knownId",
+            (SELECT id FROM "StudentDevice" WHERE "userId" = ${account.id}
+              ORDER BY "lastUsedAt" DESC, id ASC LIMIT 1) AS "lastId",
+            EXISTS (SELECT 1 FROM "session" WHERE "userId" = ${account.id} AND "expiresAt" > now()) AS replaced
+        `;
         let deviceId: string;
-        if (known) {
-          deviceId = known.id;
-          await tx.studentDevice.update({ where: key, data: { lastUsedAt: new Date() } });
+        if (activity.knownId) {
+          deviceId = activity.knownId;
+          await tx.studentDevice.update({ where: key, data: { ...labels, lastUsedAt: new Date() } });
         } else {
-          const registered = await tx.studentDevice.count({ where: { userId: account.id } });
-          if (registered >= profile.deviceLimit) throw new APIError('FORBIDDEN', {
+          const limit = profile.deviceLimit;
+          if (limit !== null && (await tx.studentDevice.count({ where: { userId: account.id } })) >= limit) throw new APIError('FORBIDDEN', {
             code: 'DEVICE_LIMIT_REACHED', message: 'This account has reached its registered device limit.',
           });
           if (!mayRegister) throw new APIError('SERVICE_UNAVAILABLE', {
             code: 'DEVICE_STORAGE_UNAVAILABLE', message: 'A new device could not be registered.',
           });
           const device = await tx.studentDevice.create({
-            data: { userId: account.id, digest }, select: { id: true },
+            data: { userId: account.id, digest, ...labels }, select: { id: true },
           });
           deviceId = device.id;
         }
@@ -66,9 +75,12 @@ export const deviceAuthAdapter: ReturnType<typeof prismaAdapter> = options => {
         const session = await prismaAdapter(tx, config)(options).create<T, R>({
           ...input, data: { ...input.data, deviceDigest: digest },
         });
-        return { session, deviceId, isNew: !known };
+        return { session, event: {
+          id: deviceId, isNew: !activity.knownId, replaced: activity.replaced,
+          switched: activity.lastId !== null && activity.lastId !== deviceId,
+        } };
       });
-      admission.deviceEvent = { id: entered.deviceId, isNew: entered.isNew };
+      admission.deviceEvent = entered.event;
       return entered.session;
     },
     async findOne<T>(input: Parameters<typeof adapter.findOne>[0]): Promise<T | null> {

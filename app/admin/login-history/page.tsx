@@ -11,7 +11,7 @@ export default async function LoginHistoryPage({
   const filters = {
     student: typeof raw.student === 'string' ? raw.student.slice(0, 128) : '',
     email: typeof raw.email === 'string' ? raw.email.trim().slice(0, 200) : '',
-    success: raw.success === 'true' || raw.success === 'false' ? raw.success : '',
+    success: raw.success === 'true' || raw.success === 'false' || raw.success === 'changes' ? raw.success : '',
   };
   const params = new URLSearchParams({ ...filters, limit: String(ADMIN_PAGE_SIZE) });
   if (typeof raw.page === 'string') params.set('page', raw.page);

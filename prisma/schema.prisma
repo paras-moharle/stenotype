@@ -98,6 +98,10 @@ model LoginAttempt {
   userAgent String?
   reason    String?
   deviceId  String? // Retain the display ID in history after removal.
+  actorId   String? // Administrator who made a device change.
+  details   String?
+  deviceSwitched  Boolean @default(false)
+  sessionReplaced Boolean @default(false)
 
   createdAt DateTime @db.Timestamptz(3) @default(now())
 
@@ -118,7 +122,7 @@ model StudentProfile {
   phone  String?
   status StudentStatus @default(ACTIVE)
   notes  String?
-  deviceLimit Int @default(2)
+  deviceLimit Int? @default(2)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -266,6 +270,8 @@ model StudentDevice {
   userId     String
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   digest     String
+  browser    String?
+  operatingSystem String?
   createdAt  DateTime @db.Timestamptz(3) @default(now())
   lastUsedAt DateTime @db.Timestamptz(3) @default(now())
   sessions   Session[]

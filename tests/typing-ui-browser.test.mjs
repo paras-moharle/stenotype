@@ -1254,6 +1254,10 @@ test('admin filters and action popovers support keyboard and narrow viewports', 
   await cdp.click("Array.from(document.querySelectorAll('dialog[open] button')).find(button => button.textContent === 'Save device limit')");
   await cdp.waitFor("document.querySelector('dialog[open]')?.textContent.includes('Device limit saved.')");
   assert.equal(await cdp.evaluate(`${limit}.value`), '3');
+  const unlimited = `document.querySelector('[aria-label="Device settings"] input[type=checkbox]')`;
+  await cdp.click(unlimited);
+  await cdp.click("Array.from(document.querySelectorAll('dialog[open] button')).find(button => button.textContent === 'Save device limit')");
+  await cdp.waitFor(`${unlimited}.checked && ${limit}.disabled && document.querySelector('dialog[open]')?.textContent.includes('Device limit saved.')`);
   await cdp.click("Array.from(document.querySelectorAll('dialog[open] button')).find(button => button.textContent === 'Cancel')");
   await cdp.waitFor("!document.querySelector('dialog[open]')");
   await cdp.evaluate(`(${studentMenu}).scrollIntoView({block:'end'})`);

@@ -43,7 +43,7 @@ export async function listAdminStudents(params: URLSearchParams) {
   const students = pageSlice(rows, page);
   const logins = students.length ? await db.loginAttempt.groupBy({
     by: ['userId'],
-    where: { userId: { in: students.map(student => student.user.id) }, success: true },
+    where: { userId: { in: students.map(student => student.user.id) }, success: true, actorId: null },
     _max: { createdAt: true },
   }) : [];
   const latestLogin = new Map(logins.map(row => [row.userId, row._max.createdAt]));

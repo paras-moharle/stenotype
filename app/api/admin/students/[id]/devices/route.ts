@@ -6,16 +6,22 @@ import { readJson } from '@/lib/mutation-request';
 import { lockStudentAccount } from '@/lib/student-account-lock';
 import type { Prisma } from '@/generated/prisma/client';
 
-async function readDevices(client: Prisma.TransactionClient, userId: string, limit: number) {
+const pageSize = 25;
+
+async function readDevices(client: Prisma.TransactionClient, userId: string, limit: number | null, after?: string) {
   const devices = await client.studentDevice.findMany({
     where: { userId },
+    take: pageSize + 1,
+    ...(after && { cursor: { id: after }, skip: 1 }),
     orderBy: [{ lastUsedAt: 'desc' }, { id: 'asc' }],
     select: {
-      id: true, createdAt: true, lastUsedAt: true,
+      id: true, createdAt: true, lastUsedAt: true, browser: true, operatingSystem: true,
       _count: { select: { sessions: { where: { expiresAt: { gt: new Date() } } } } },
     },
   });
-  return { limit, devices: devices.map(({ _count, ...device }) => ({ ...device, active: _count.sessions > 0 })) };
+  const page = devices.slice(0, pageSize);
+  return { limit, devices: page.map(({ _count, ...device }) => ({ ...device, active: _count.sessions > 0 })),
+    nextCursor: devices.length > pageSize ? page.at(-1)?.id : undefined };
 }
 
 async function target(id: string) {
@@ -28,16 +34,22 @@ async function target(id: string) {
 const privateHeaders = { 'Cache-Control': 'private, no-store' };
 const missing = () => Response.json({ error: 'Student or device not found.' }, { status: 404, headers: privateHeaders });
 
-export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const gate = await requireAdmin();
   if (!gate.ok) return gate.response;
   const student = await target((await params).id);
   if (!student) return missing();
-  return Response.json(await readDevices(db, student.userId, student.deviceLimit), { headers: privateHeaders });
+  const after = z.uuid().optional().safeParse(new URL(request.url).searchParams.get('after') ?? undefined);
+  if (!after.success) return Response.json({ error: 'Invalid device page.' }, { status: 400, headers: privateHeaders });
+  if (after.data && !await db.studentDevice.findFirst({ where: { id: after.data, userId: student.userId }, select: { id: true } })) return missing();
+  return Response.json(await readDevices(db, student.userId, student.deviceLimit, after.data), { headers: privateHeaders });
 }
 
+const deviceLimitSchema = z.number().int().min(1).max(10).nullable();
+const limitLabel = (limit: number | null) => limit === null ? 'Unlimited' : String(limit);
+
 const actionSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('limit'), limit: z.number().int().min(1).max(10), expectedLimit: z.number().int().min(1).max(10) }),
+  z.object({ action: z.literal('limit'), limit: deviceLimitSchema, expectedLimit: deviceLimitSchema }),
   z.object({ action: z.literal('remove'), deviceId: z.uuid() }),
   z.object({ action: z.literal('reset') }),
 ]);
@@ -57,21 +69,37 @@ async function update(request: Request, { params }: { params: Promise<{ id: stri
   const result = await db.$transaction(async tx => {
     const account = await lockStudentAccount(tx, student.userId);
     if (!account) return null;
-    const { deviceLimit } = await tx.studentProfile.findUniqueOrThrow({ where: { id }, select: { deviceLimit: true } });
-    let limit = deviceLimit;
+    const profile = await tx.studentProfile.findUniqueOrThrow({
+      where: { id }, select: { deviceLimit: true, user: { select: { email: true } } },
+    });
+    const { deviceLimit } = profile;
+    const audit = (reason: string, details: string, deviceId?: string) => tx.loginAttempt.create({
+      data: { email: profile.user.email, userId: account.id, success: true, actorId: gate.userId, reason, details, deviceId },
+      select: { id: true },
+    });
     if (action.action === 'limit') {
       if (action.expectedLimit !== deviceLimit) return 'changed';
-      const count = await tx.studentDevice.count({ where: { userId: student.userId } });
-      if (count > action.limit) return 'too-many-devices';
-      await tx.studentProfile.update({ where: { id }, data: { deviceLimit: action.limit } });
-      limit = action.limit;
-    } else {
-      const removed = await tx.studentDevice.deleteMany({
-        where: { userId: student.userId, ...(action.action === 'remove' && { id: action.deviceId }) },
-      });
-      if (action.action === 'remove' && !removed.count) return null;
+      if (action.limit !== deviceLimit) {
+        if (action.limit !== null && (await tx.studentDevice.count({ where: { userId: account.id } })) > action.limit) {
+          return 'too-many-devices';
+        }
+        await tx.studentProfile.update({ where: { id }, data: { deviceLimit: action.limit } });
+        await audit('DEVICE_ADMIN_LIMIT', limitLabel(deviceLimit) + ' → ' + limitLabel(action.limit));
+      }
+      return readDevices(tx, account.id, action.limit);
     }
-    return readDevices(tx, student.userId, limit);
+
+    const deviceId = action.action === 'remove' ? action.deviceId : undefined;
+    const removed = await tx.studentDevice.deleteMany({
+      where: { userId: account.id, ...(deviceId && { id: deviceId }) },
+    });
+    if (deviceId && !removed.count) return null;
+    if (removed.count) await audit(deviceId ? 'DEVICE_ADMIN_REMOVE' : 'DEVICE_ADMIN_RESET', 'Removed registrations: ' + removed.count, deviceId);
+    const session = await tx.session.findUnique({
+      where: { userId: account.id, expiresAt: { gt: new Date() }, deviceDigest: { not: null } },
+      select: { id: true },
+    });
+    return { ...await readDevices(tx, account.id, deviceLimit), hasActiveSession: Boolean(session) };
   });
 
   if (result === null) return missing();

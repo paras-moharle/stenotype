@@ -94,10 +94,11 @@ export const auth = betterAuth({
             try {
               if ((await getStorageCapacity()).level === 'restricted') return;
               await db.$executeRaw`
-                INSERT INTO "LoginAttempt" ("id", "email", "userId", "success", "ipAddress", "userAgent", "deviceId", "reason")
+                INSERT INTO "LoginAttempt" ("id", "email", "userId", "success", "ipAddress", "userAgent", "deviceId", "reason", "deviceSwitched", "sessionReplaced")
                 SELECT gen_random_uuid()::text, "email", "id", true,
                        ${session.ipAddress?.slice(0, 64) ?? null}, ${session.userAgent?.slice(0, 512) ?? null},
-                       ${device?.id ?? null}, ${device ? device.isNew ? 'DEVICE_NEW' : 'DEVICE_RECOGNIZED' : null}
+                       ${device?.id ?? null}, ${device ? device.isNew ? 'DEVICE_NEW' : 'DEVICE_RECOGNIZED' : null},
+                       ${device?.switched ?? false}, ${device?.replaced ?? false}
                 FROM "user" WHERE "id" = ${session.userId} FOR KEY SHARE
               `;
             } catch {

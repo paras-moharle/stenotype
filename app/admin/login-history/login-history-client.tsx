@@ -10,13 +10,18 @@ import { ChoiceMenu } from '@/components/ui/choice-menu';
 import { Button } from '@/components/ui/button';
 import { formatISTDateTime } from '@/lib/datetime';
 
-type Login = { id: string; email: string; createdAt: string; success: boolean; ipAddress: string | null; reason: string | null; deviceId: string | null };
+type Login = { id: string; email: string; createdAt: string; success: boolean; ipAddress: string | null; reason: string | null; deviceId: string | null;
+  actorId: string | null; details: string | null; deviceSwitched: boolean; sessionReplaced: boolean;
+  recentSuccesses: number; recentBlocks: number };
 
 const deviceEvents: Record<string, string> = {
   DEVICE_NEW: 'New browser registered',
   DEVICE_RECOGNIZED: 'Registered browser',
   DEVICE_LIMIT_REACHED: 'Blocked by device limit',
   DEVICE_STORAGE_UNAVAILABLE: 'Device registration unavailable',
+  DEVICE_ADMIN_LIMIT: 'Device limit changed',
+  DEVICE_ADMIN_REMOVE: 'Browser removed',
+  DEVICE_ADMIN_RESET: 'Registry reset',
 };
 
 export function LoginHistoryClient({ filters, rows, page, more }: {
@@ -36,7 +41,7 @@ export function LoginHistoryClient({ filters, rows, page, more }: {
         <AdminFilterToolbar>
           <input type="search" className="field" placeholder="Search by email…" aria-label="Search by email" name="email" defaultValue={filters.email} />
           <ChoiceMenu label="Outcome" value={status || 'all'} options={[
-            { value: 'all', label: 'All events' }, { value: 'true', label: 'Successful' }, { value: 'false', label: 'Failed' },
+            { value: 'all', label: 'All events' }, { value: 'true', label: 'Successful' }, { value: 'changes', label: 'Device changes' }, { value: 'false', label: 'Failed' },
           ]} onChange={value => {
             const next = value === 'all' ? '' : value;
             setStatus(next);
@@ -52,10 +57,16 @@ export function LoginHistoryClient({ filters, rows, page, more }: {
         <AdminTable rows={rows} rowKey={(row) => row.id} columns={[
           { key: 'email', header: 'Account', render: (row) => row.email },
           { key: 'time', header: 'Date and time', render: (row) => formatISTDateTime(row.createdAt) },
-          { key: 'status', header: 'Outcome', render: (row) => <><span className={`badge ${row.success ? 'badge-success' : 'badge-danger'}`}>{row.success ? 'Successful' : 'Failed'}</span>
+          { key: 'status', header: 'Outcome', render: (row) => <><span className={`badge ${row.actorId ? '' : row.success ? 'badge-success' : 'badge-danger'}`}>{row.actorId ? 'Admin action' : row.success ? 'Successful' : 'Failed'}</span>
             {row.reason && deviceEvents[row.reason] && <p className="mt-1 text-xs text-muted-foreground">
               {deviceEvents[row.reason]}{row.deviceId && ' · ' + row.deviceId.slice(0, 8)}
             </p>}
+            {row.details && <p className="text-xs text-muted-foreground">{row.details}</p>}
+            {row.actorId && <p className="text-xs text-muted-foreground" title={row.actorId}>Admin {row.actorId.slice(0, 8)}</p>}
+            {row.deviceSwitched && <p className="text-xs">Switched browser</p>}
+            {row.sessionReplaced && <p className="text-xs">Replaced an active session</p>}
+            {row.recentSuccesses >= 3 && <p className="text-xs">Frequent sign-ins · {row.recentSuccesses} in 15 min</p>}
+            {row.recentBlocks >= 2 && <p className="text-xs">Repeated blocked attempts · {row.recentBlocks} in 15 min</p>}
           </> },
           { key: 'ip', header: 'IP address', render: (row) => row.ipAddress ?? '—' },
         ]} />

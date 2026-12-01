@@ -5,7 +5,7 @@ export type SignInAdmission = {
   updatedAt: number;
   role: string;
   deviceToken: string | null;
-  deviceEvent?: { id: string; isNew: boolean };
+  deviceEvent?: { id: string; isNew: boolean; switched: boolean; replaced: boolean };
 };
 
 export const signInSnapshot = new AsyncLocalStorage<SignInAdmission | null>();
