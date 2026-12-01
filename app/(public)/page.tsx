@@ -13,8 +13,7 @@ import { generatePassage } from '@/lib/passage-generator';
  * passage is generated each revalidation. "New passage" and category
  * changes still rotate client-side.
  *
- * Blind dictation and custom-paste are members-only: guests get the tabs
- * but are sent to /login.
+ * Dictation and Custom practice require a student account.
  */
 export const revalidate = 60;
 

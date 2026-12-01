@@ -1,3 +1,4 @@
+import { timeAdminMutation } from '@/lib/admin/mutation-timing';
 import { z } from 'zod';
 import { lockStudentAccount } from '@/lib/student-account-lock';
 import { auth } from '@/lib/auth';
@@ -22,7 +23,7 @@ import {
 
 const NOT_FOUND = { error: 'Student not found' };
 
-export async function PUT(
+async function putRoute(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -106,7 +107,7 @@ const actionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('purge'), confirmName: z.string().min(1).max(100), expectedResults: z.number().int().nonnegative() }),
 ]);
 
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function postRoute(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const gate = await requireAdmin(request);
   if (!gate.ok) return gate.response;
   const body = await readJson(request, 16_384);
@@ -154,7 +155,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   return NextResponse.json({ password }, { headers: { 'Cache-Control': 'private, no-store' } });
 }
 
-export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function deleteRoute(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const started = performance.now();
   const gate = await requireAdmin(request);
   if (!gate.ok) return gate.response;
@@ -205,3 +206,9 @@ async function removeStudent(id: string, confirmation?: { confirmName: string; e
     throw error;
   }
 }
+
+export const PUT = timeAdminMutation('student.update', putRoute);
+
+export const DELETE = timeAdminMutation('student.delete', deleteRoute);
+
+export const POST = timeAdminMutation('student.action', postRoute);

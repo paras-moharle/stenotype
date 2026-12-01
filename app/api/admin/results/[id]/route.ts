@@ -1,3 +1,4 @@
+import { timeAdminMutation } from '@/lib/admin/mutation-timing';
 import { db } from '@/lib/db';
 import { requireAdmin } from '@/lib/admin/require-admin';
 import { resultRevision } from '@/lib/admin/result-revision';
@@ -5,7 +6,7 @@ import { lockStudentAccount } from '@/lib/student-account-lock';
 import { PRACTICE_TICKET_LIFETIME_MS } from '@/lib/dictation-practice-ticket';
 import { validDictationId } from '@/lib/dictation-catalog';
 
-export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function deleteRoute(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const gate = await requireAdmin(request);
   if (!gate.ok) return gate.response;
   const { id } = await params;
@@ -50,3 +51,5 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
     return Response.json({ error: 'Deletion could not be confirmed. Check the result before trying again.' }, { status: 503 });
   }
 }
+
+export const DELETE = timeAdminMutation('result.delete', deleteRoute);

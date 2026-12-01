@@ -1,3 +1,4 @@
+import { measureAuthGate } from '@/lib/db-timing';
 import { cache } from 'react';
 import { redirect } from 'next/navigation';
 import { getCurrentUser } from '@/lib/session';
@@ -16,10 +17,10 @@ export async function requireAdmin(request?: Request): Promise<AdminGate> {
     const rejection = rejectCrossOriginMutation(request);
     if (rejection) return { ok: false, response: rejection };
   }
-  const session = await auth.api.getSession({
+  const session = await measureAuthGate(async () => auth.api.getSession({
     headers: await headers(),
     query: { disableRefresh: true },
-  });
+  }));
 
   if (!session?.user) {
     return {
@@ -53,6 +54,7 @@ export async function requireAdmin(request?: Request): Promise<AdminGate> {
 export const requireAdminPage = cache(async () => {
   const user = await getCurrentUser();
   if (!user) redirect('/login');
+  if (user.role === 'student' && !user.banned) redirect('/student/dashboard');
   if (user.role !== 'admin' || user.banned) redirect('/login?denied=1');
   return user;
 });

@@ -1,3 +1,4 @@
+import { timeAdminMutation } from '@/lib/admin/mutation-timing';
 import { z } from 'zod';
 import { rejectStorageGrowth } from '@/lib/db-capacity';
 import { readJson } from '@/lib/mutation-request';
@@ -35,7 +36,7 @@ export async function GET(
     : NextResponse.json(NOT_FOUND, { status: 404 });
 }
 
-export async function PUT(
+async function putRoute(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -124,7 +125,7 @@ export async function PUT(
   }
 }
 
-export async function DELETE(
+async function deleteRoute(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -175,7 +176,7 @@ export async function DELETE(
 
 const purgeSchema = z.object({ confirmTitle: z.string().min(1).max(200), expectedResults: z.number().int().nonnegative() });
 
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function postRoute(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const gate = await requireAdmin(request);
   if (!gate.ok) return gate.response;
   const body = await readJson(request, 16_384);
@@ -198,3 +199,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (result === 'stale') return NextResponse.json({ error: 'The dictation or result count changed. Reload before confirming again.' }, { status: 409 });
   return NextResponse.json({ success: true, deletedResults: result });
 }
+
+export const PUT = timeAdminMutation('dictation.update', putRoute);
+
+export const DELETE = timeAdminMutation('dictation.delete', deleteRoute);
+
+export const POST = timeAdminMutation('dictation.purge', postRoute);

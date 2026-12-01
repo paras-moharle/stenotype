@@ -1,3 +1,4 @@
+import { timeAdminMutation } from '@/lib/admin/mutation-timing';
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { requireAdmin } from '@/lib/admin/require-admin';
@@ -7,7 +8,7 @@ import { requireAdmin } from '@/lib/admin/require-admin';
  *
  * Admin-only: revoke all sessions for a user (force re-login).
  */
-export async function POST(
+async function postRoute(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -38,3 +39,5 @@ export async function POST(
   });
 }
 
+
+export const POST = timeAdminMutation('student.revoke', postRoute);

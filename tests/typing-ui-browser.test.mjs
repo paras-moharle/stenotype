@@ -435,10 +435,10 @@ test('authenticated catalog actions load the exact dictation, leaving the active
   await cdp.send('Page.navigate', { url: catalog });
   const row = `Array.from(document.querySelectorAll('li')).find(item => item.querySelector('h2')?.textContent === ${JSON.stringify(title)})`;
   await cdp.waitFor(`document.readyState === 'complete' && !!(${row})`);
-  const results = `(${row}).querySelector('a[href^="/student/results?"]')`;
+  const results = `(${row}).querySelector('a[href^="/student/results/dictation/"]')`;
   const practice = `(${row}).querySelector('a[href^="/student/typing?"]')`;
   const youtube = `(${row}).querySelector('a[target="_blank"]')`;
-  assert.equal(await cdp.evaluate(`new URL((${results}).href).searchParams.get('dictationId')`), dictation.id);
+  assert.equal(await cdp.evaluate(`new URL((${results}).href).pathname`), '/student/results/dictation/' + dictation.id);
   assert.equal(await cdp.evaluate(`(${youtube}).href`), 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
   const study = `Array.from((${row}).querySelectorAll('button')).find(button => button.textContent.trim() === 'View dictation')`;
   await cdp.click(`(${study})`);
@@ -474,8 +474,15 @@ test('authenticated catalog actions load the exact dictation, leaving the active
   const replacement = await saveResult(transcript.replace('private', 'public'));
   assert.equal(replacement.id, first.id);
   assert.ok(replacement.accuracy < first.accuracy);
-  await cdp.send('Page.navigate', { url: origin + '/student/results?dictationId=' + dictation.id });
-  await cdp.waitFor(`location.pathname === '/student/results/${replacement.id}' && !!(${comparison})`);
+  await cdp.send('Page.navigate', { url: catalog });
+  await cdp.waitFor(`!!(${row})`);
+  await cdp.click(results);
+  await cdp.waitFor(`location.pathname === '/student/results/dictation/${dictation.id}' && !!(${comparison})`);
+  await cdp.waitFor("performance.getEntriesByName('stenotype:result-ready').length === 1");
+  assert.equal(await cdp.evaluate(`performance.getEntriesByName('stenotype:result-ready')[0].detail.trace
+    === document.querySelector('[data-result-request]').dataset.resultRequest`), true);
+  assert.equal(await cdp.evaluate("document.querySelector('nav a[href=\"/student/results\"]').getAttribute('aria-current')"), 'page');
+
   await practiceReady();
   const typed = 'Keep this unsaved transcription.';
   await cdp.focus("document.querySelector('[data-typing-input]')");
@@ -491,8 +498,29 @@ test('authenticated catalog actions load the exact dictation, leaving the active
   assert.equal(await cdp.evaluate("document.body.textContent.includes('Retry evaluation')"), false);
   assert.equal(await cdp.evaluate(`document.body.textContent.includes(${JSON.stringify(transcript)})`), false);
 
-  // Keep the student tab open with its intentionally unsaved text. The
-  // browser would otherwise open a beforeunload confirmation on hard navigation.
+  const profileLink = "document.querySelector('nav a[href=\"/student/profile\"]')";
+  await cdp.evaluate('window.confirm = () => false');
+  await cdp.click(profileLink);
+  assert.equal(await cdp.evaluate('location.pathname'), '/student/typing');
+  assert.equal(await cdp.evaluate("document.querySelector('textarea[aria-label=\"Your unsaved transcription\"]').value"), typed);
+  await cdp.evaluate('window.confirm = () => true');
+  await cdp.click(profileLink);
+  await cdp.waitFor("location.pathname === '/student/profile' && document.querySelector('main h1')?.textContent === 'My profile'");
+
+  await cdp.click("document.querySelector('nav a[href=\"/student/typing\"]')");
+  await cdp.waitFor("location.pathname === '/student/typing' && !!document.querySelector('[data-typing-input]')");
+  await cdp.focus("document.querySelector('[data-typing-input]')");
+  await cdp.send('Input.insertText', { text: typed });
+  await cdp.waitFor(`document.querySelector('[data-typing-input]').value === ${JSON.stringify(typed)}`);
+  const signOut = "document.querySelector('button[aria-label=\"Sign out\"]')";
+  await cdp.evaluate('window.confirm = () => false');
+  await cdp.click(signOut);
+  assert.equal(await cdp.evaluate("document.querySelector('[data-typing-input]').value"), typed);
+  await cdp.evaluate('window.confirm = () => true');
+  await cdp.click(signOut);
+  await cdp.waitFor("location.pathname === '/login' && !!document.querySelector('#email')");
+
+  // Use a separate tab to exercise administrator deletion.
   const debuggerOrigin = new URL(page.webSocketDebuggerUrl.replace(/^ws:/, 'http:')).origin;
   const adminTab = await fetch(debuggerOrigin + '/json/new?about:blank', { method: 'PUT' }).then(response => response.json());
   const adminCdp = connect(adminTab.webSocketDebuggerUrl, t);
@@ -603,6 +631,50 @@ test('public routes fit compact to 4K viewports and theme preference persists', 
       const screenshot = await browser.send('Page.captureScreenshot', { format: 'png' });
       await writeFile(join(screenshotDir, route.slice(1) + '-dark.png'), Buffer.from(screenshot.data, 'base64'));
     }
+  }
+
+  await browser.send('Page.navigate', { url: new URL('/about', URL_UNDER_TEST).href });
+  const homeLink = "document.querySelector('nav[aria-label=\"Main navigation\"] a[href=\"/\"]')";
+  await browser.click(homeLink);
+  await waitForTyping(browser, '/');
+  await browser.focus("document.querySelector('[data-typing-input]')");
+  await browser.send('Input.insertText', { text: 'Do not lose this draft' });
+  await browser.waitFor("document.querySelector('[data-typing-input]')?.value === 'Do not lose this draft'");
+  await browser.evaluate('window.backPrompts = 0; window.confirm = () => { window.backPrompts++; return false; }; history.back()');
+  await browser.waitFor('window.backPrompts === 1');
+  assert.equal(await browser.evaluate('location.pathname'), '/');
+  assert.equal(await browser.evaluate("document.querySelector('[data-typing-input]').value"), 'Do not lose this draft');
+  // Chromium allows a subsequent browser traversal after a fresh user gesture.
+  await browser.evaluate('window.confirm = () => true');
+  await browser.focus("document.querySelector('[data-typing-input]')");
+  await browser.send('Input.insertText', { text: '.' });
+  await browser.evaluate('history.back()');
+  await browser.waitFor("location.pathname === '/about' && !!document.querySelector('main h1')");
+  await browser.evaluate('history.forward()');
+  await waitForTyping(browser, '/');
+  assert.equal(await browser.evaluate("document.querySelector('[data-typing-input]').value"), '');
+
+  const exits = [
+    ['button[aria-label^="Dictation."]', '/login'],
+    ['button[aria-label^="Custom."]', '/login'],
+    ['nav[aria-label="Main navigation"] a[href="/login"]', '/login'],
+    ['nav[aria-label="Main navigation"] a[href="/about"]', '/about'],
+  ];
+  for (const [selector, destination] of exits) {
+    await browser.send('Page.navigate', { url: new URL('/', URL_UNDER_TEST).href });
+    await waitForTyping(browser, '/');
+    await browser.focus("document.querySelector('[data-typing-input]')");
+    await browser.send('Input.insertText', { text: 'Keep this draft' });
+    await browser.waitFor("document.querySelector('[data-typing-input]')?.value === 'Keep this draft'");
+    await browser.evaluate('window.practicePrompts = 0; window.confirm = () => { window.practicePrompts++; return false; }');
+    const control = `document.querySelector(${JSON.stringify(selector)})`;
+    await browser.click(control);
+    assert.equal(await browser.evaluate('window.practicePrompts'), 1);
+    assert.equal(await browser.evaluate('location.pathname'), '/');
+    assert.equal(await browser.evaluate("document.querySelector('[data-typing-input]').value"), 'Keep this draft');
+    await browser.evaluate('window.confirm = () => true');
+    await browser.click(control);
+    await browser.waitFor(`location.pathname === ${JSON.stringify(destination)} && !!document.querySelector('main h1')`);
   }
 
 });
@@ -938,31 +1010,34 @@ test('timed results collapse the unreached tail and keep genuine omissions marke
 
 });
 
-test('custom practice preserves the applied passage when a draft is cancelled or modes change', { skip }, async (t) => {
+test('custom practice preserves the applied passage when a draft is cancelled or modes change', { skip: skip || (!localStudent && 'requires local URL and seeded student credentials') }, async (t) => {
   const { proc, page } = await launchChrome();
   const browser = connect(page.webSocketDebuggerUrl, t);
   t.after(() => { browser.ws.close(); proc.kill('SIGKILL'); });
   await browser.ready;
   await browser.send('Page.enable');
   await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-  // Exercise the real public typing component with a fixture for its
-  // session status only. Protected routes and DB operations are not used.
-  await browser.send('Page.addScriptToEvaluateOnNewDocument', { source: `
-    const request = window.fetch.bind(window);
-    window.fetch = (input, ...options) => input === '/api/auth/get-session'
-      ? Promise.resolve(Response.json({ user: { id: 'fixture', role: 'student', name: 'Practice student' } }))
-      : request(input, ...options);
-  ` });
+  const origin = new URL(URL_UNDER_TEST).origin;
+  const auth = await fetch(origin + '/api/auth/sign-in/email', {
+    method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: process.env.SMOKE_EMAIL, password: process.env.SMOKE_PASSWORD }),
+  });
+  assert.equal(auth.status, 200);
+  const cookie = auth.headers.getSetCookie().find(line => line.includes('better-auth.session_token='));
+  assert.ok(cookie);
+  const [name, ...value] = cookie.split(';')[0].split('=');
+  await browser.send('Network.enable');
+  await browser.send('Network.setCookie', { name, value: value.join('='), url: origin });
   const button = label => `Array.from(document.querySelectorAll('button')).find(button => button.textContent.trim() === ${JSON.stringify(label)})`;
   const text = 'The clerk arranged the finance/legal documents before each witness entered the room.';
   const screenshots = process.env.STENO_QA_SCREENSHOTS;
   await browser.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 750, deviceScaleFactor: 1, mobile: false });
-  await browser.send('Page.navigate', { url: new URL('/', URL_UNDER_TEST).href });
-  await waitForTyping(browser, '/');
+  await browser.send('Page.navigate', { url: new URL('/student/typing?mode=custom', URL_UNDER_TEST).href });
+  await browser.waitFor("location.pathname === '/student/typing' && !!document.querySelector('[data-typing-ready=true]')");
   await browser.waitFor("!!document.querySelector('button[aria-label=Custom]')");
   assert.equal(await browser.evaluate('document.documentElement.scrollWidth'), 320);
   await browser.send('Emulation.setDeviceMetricsOverride', { width: 375, height: 750, deviceScaleFactor: 1, mobile: false });
-  await browser.click("document.querySelector('button[aria-label=Custom]')");
+  await browser.click(`(${button('Paste text')})`);
   await browser.waitFor("!!document.querySelector('dialog[open] #custom-passage-editor')");
   assert.ok(await browser.evaluate("document.querySelector('dialog button[aria-label=Close]').offsetHeight >= 44"));
   await browser.evaluate("Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText() { return Promise.reject(new Error('Denied')); } } })");
@@ -987,6 +1062,7 @@ test('custom practice preserves the applied passage when a draft is cancelled or
   await browser.click(`(${button('Cancel')})`);
   await browser.waitFor("!document.querySelector('dialog')");
   await browser.click("document.querySelector('button[aria-label=Free]')");
+  await browser.waitFor("document.querySelector('button[aria-label=Free]')?.getAttribute('aria-pressed') === 'true'");
   await browser.click("document.querySelector('button[aria-label=Custom]')");
   await browser.waitFor("!!document.querySelector('[data-typing-input]') && !!document.querySelector('.typing-surface .overflow-hidden')");
   assert.equal(await browser.evaluate("document.querySelector('.typing-surface .overflow-hidden').textContent"), text);
@@ -1092,6 +1168,13 @@ test('admin filters and action popovers support keyboard and narrow viewports', 
   await cdp.waitFor(`!(${menuButton})`);
   await cdp.waitFor("performance.getEntriesByType('resource').some(entry => new URL(entry.name).searchParams.get('category') === 'GENERAL')");
   assert.ok(listRequests.some(url => new URL(url).searchParams.get('category') === 'GENERAL'));
+  assert.equal(await cdp.evaluate("new URL(location.href).searchParams.get('category')"), 'GENERAL');
+  const requestsBeforeRefresh = listRequests.length;
+  await cdp.send('Page.reload');
+  await cdp.waitFor("document.querySelector('[role=combobox][aria-label=Category]')?.dataset.choiceReady === 'true'");
+  assert.equal(await cdp.evaluate("document.querySelector('[role=combobox][aria-label=Category]').textContent.trim()"), 'General');
+  assert.equal(listRequests.length, requestsBeforeRefresh, 'refresh serves the selected view in the document');
+
   await cdp.click("document.querySelector('[role=combobox][aria-label=Category]')");
   await cdp.waitFor("!!document.querySelector('[role=listbox]')");
   await cdp.click("Array.from(document.querySelectorAll('[role=option]')).find(option => option.textContent === 'All categories')");
@@ -1153,7 +1236,10 @@ test('admin filters and action popovers support keyboard and narrow viewports', 
     };
     cdp.ws.addEventListener('message', listener);
   });
-  await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*' + deleteUrl, requestStage: 'Response' }] });
+  await cdp.send('Fetch.enable', { patterns: [
+    { urlPattern: '*' + deleteUrl, requestStage: 'Response' },
+    { urlPattern: String.raw`*/api/admin/students\?*`, requestStage: 'Request' },
+  ] });
   const paused = nextEvent('Fetch.requestPaused');
   const confirmation = nextEvent('Page.javascriptDialogOpening');
   const click = cdp.click("Array.from(document.querySelectorAll('.admin-row-actions:popover-open button')).find(button => button.textContent === 'Delete unused account')");
@@ -1165,8 +1251,29 @@ test('admin filters and action popovers support keyboard and narrow viewports', 
   assert.equal(responseStatusCode, 200);
   await cdp.waitFor("Array.from(document.querySelectorAll('[role=status]')).some(node => node.textContent === 'Deleting account…')");
   assert.ok(await cdp.evaluate(`!!(${studentMenu})`), 'student remains until deletion is confirmed in the browser');
+  const refreshing = nextEvent('Fetch.requestPaused');
   await cdp.send('Fetch.continueResponse', { requestId });
-  await cdp.send('Fetch.disable');
+  const refresh = await refreshing;
+  assert.match(refresh.request.url, /\/api\/admin\/students\?/);
   await cdp.waitFor(`!(${studentMenu}) && document.body.textContent.includes(${JSON.stringify(studentName + ' deleted.')})`);
+
+  const secondName = 'Independent second account';
+  const secondEmail = crypto.randomUUID() + '@example.test';
+  await cdp.click("Array.from(document.querySelectorAll('button')).find(button => button.textContent.trim() === 'Add Student')");
+  for (const [id, value] of [['student-name', secondName], ['student-email', secondEmail], ['student-password', 'local-browser-fixture-password']]) {
+    await cdp.focus(`document.getElementById(${JSON.stringify(id)})`);
+    await cdp.send('Input.insertText', { text: value });
+  }
+  try {
+    await cdp.click("document.querySelector('dialog[open] button[type=submit]')");
+    await cdp.waitFor(`!document.querySelector('dialog[open]') && document.body.textContent.includes(${JSON.stringify(secondName + ' created.')})`);
+  } finally {
+    await cdp.send('Fetch.disable');
+    const list = await fetch(origin + '/api/admin/students?q=' + encodeURIComponent(secondEmail), { headers: { ...headers, Cookie: cookie } });
+    if (list.ok) {
+      const { students } = await list.json();
+      for (const student of students) await fetch(origin + '/api/admin/students/' + student.id, { method: 'DELETE', headers: { ...headers, Cookie: cookie } });
+    }
+  }
 
 });

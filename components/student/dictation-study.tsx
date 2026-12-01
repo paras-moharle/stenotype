@@ -8,12 +8,16 @@ import { Button } from '@/components/ui/button';
 import { dictationMetadata, type DictationMetadata } from '@/lib/dictation-catalog';
 import { youtubeWatchUrl } from '@/lib/youtube';
 
-type StudyContent = { transcript: string; dictation: DictationMetadata };
+type StudyContent = { transcript: string; dictation: DictationMetadata; trace: string | null };
 
 export function DictationStudy({ item, practiceHref }: { item: DictationMetadata; practiceHref: string }) {
   const [open, setOpen] = useState(false);
   return <>
-    <Button variant="outline" className="h-11 gap-2 px-2 text-xs sm:px-4 sm:text-sm" onClick={() => setOpen(true)}>
+    <Button variant="outline" className="h-11 gap-2 px-2 text-xs sm:px-4 sm:text-sm" onClick={() => {
+      performance.clearMarks('stenotype:study-open');
+      performance.mark('stenotype:study-open');
+      setOpen(true);
+    }}>
       <BookOpen size={16} className="hidden sm:block" aria-hidden /> View dictation
     </Button>
     {open && <StudyDialog item={item} practiceHref={practiceHref} onClose={() => setOpen(false)} />}
@@ -32,7 +36,8 @@ function StudyDialog({ item, practiceHref, onClose }: { item: DictationMetadata;
       .then(async response => {
         if (!response.ok) throw new Error(response.status === 404 ? 'This dictation is unavailable.' :
           response.status === 401 ? 'Your session expired. Sign in and try again.' : 'Could not open the transcript.');
-        return response.json() as Promise<StudyContent>;
+        const data = await response.json() as Omit<StudyContent, 'trace'>;
+        return { ...data, trace: response.headers.get('X-Request-Id') };
       })
       .then(data => { if (!controller.signal.aborted) setContent(data); })
       .catch((cause: unknown) => {
@@ -41,6 +46,12 @@ function StudyDialog({ item, practiceHref, onClose }: { item: DictationMetadata;
       });
     return () => controller.abort();
   }, [item.id, retry]);
+
+  useEffect(() => {
+    if (!content) return;
+    performance.clearMarks('stenotype:study-readable');
+    performance.mark('stenotype:study-readable', { detail: { trace: content.trace } });
+  }, [content]);
 
   // After opening, use the same published row for both text and metadata.
   // A previously loaded catalog may still show an old video association.

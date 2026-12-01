@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import { WorkspaceLink as Link } from '@/components/ui/workspace-link';
 import { Github } from 'lucide-react';
 import { Logo } from '@/components/site/logo';
 

@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 
+import { usePracticeDeparture } from '@/components/typing/practice-departure';
 import { signInFailure } from './auth-errors';
 import { SESSION_RENEWAL_SECONDS } from './auth-config';
 
@@ -23,8 +24,6 @@ export type AppUser = {
 
 type AuthContextValue = {
   user: AppUser | null;
-  isAuthenticated: boolean;
-  isLoading: boolean;
   signIn: (email: string, password: string) => Promise<AppUser>;
   signOut: () => Promise<void>;
   signingOut: boolean;
@@ -48,7 +47,7 @@ const SIGNED_OUT_TTL_MS = 10_000;
  * fetch `/api/auth/get-session` a second time just to paint the header,
  * and there is no "Sign in" flash before the real name appears.
  *
- * Public pages mount it without a seed and fetch once on navigation.
+ * Public pages use a guest seed and never fetch identity on mount.
  */
 export function AuthProvider({
   children,
@@ -58,49 +57,17 @@ export function AuthProvider({
   children: ReactNode;
   /**
    * Server-provided user. `null` means "definitely signed out" and also
-   * skips the fetch. Omit it to let the provider fetch.
+   * requires no session request.
    */
-  initialUser?: AppUser | null;
+  initialUser: AppUser | null;
   renewSessionAt?: number;
 }) {
-  const seeded = initialUser !== undefined;
+
   const [user, setUser] = useState<AppUser | null>(initialUser ?? null);
-  const [isLoading, setIsLoading] = useState(!seeded);
   const [signingOut, setSigningOut] = useState(false);
+  const [logoutError, setLogoutError] = useState('');
   const logoutPending = useRef(false);
-
-  const refresh = useCallback(async () => {
-    try {
-      const res = await fetch('/api/auth/get-session', {
-        method: 'GET',
-        signal: AbortSignal.timeout(15_000),
-        credentials: 'same-origin',
-        cache: 'no-store',
-      });
-
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
-        setUser(data?.user ?? null);
-        return;
-      }
-
-      // Only a 401 means the session is genuinely dead. A 429/500/503
-      // is transient — keep whatever we already know instead of
-      // flashing the user out on a hiccup.
-      if (res.status === 401) setUser(null);
-    } catch {
-      /* network hiccup — keep the current state */
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (seeded) return;
-    // The provider is seeded once per mount; refresh() writes the result.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    refresh();
-  }, [seeded, refresh]);
+  const departure = usePracticeDeparture();
 
   // Reads in server renders cannot emit cookies. Renew an eligible
   // session in a browser request, only when there is foreground activity.
@@ -118,6 +85,14 @@ export function AuthProvider({
         const response = await fetch('/api/auth/get-session', { cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) });
         if (!response.ok || controller.signal.aborted || logoutPending.current) return;
         const data = await response.json();
+        if (data === null && !controller.signal.aborted && !logoutPending.current) {
+          // A live draft remains available for copying if its session has
+          // expired. Protected reads and saves still go through the server.
+          if (departure?.confirmDeparture() !== false) {
+            departure?.releaseDocument();
+            window.location.replace('/login');
+          }
+        }
         if (!controller.signal.aborted && !logoutPending.current && data?.session?.updatedAt) {
           eligibleAt = new Date(data.session.updatedAt).getTime() + SESSION_RENEWAL_SECONDS * 1000;
         }
@@ -137,7 +112,7 @@ export function AuthProvider({
       window.removeEventListener('pointerdown', renew);
       window.removeEventListener('keydown', renew);
     };
-  }, [renewSessionAt]);
+  }, [departure, renewSessionAt]);
 
   // Sign out in one tab → drop the user in every other tab.
   useEffect(() => {
@@ -145,13 +120,16 @@ export function AuthProvider({
       if (event.key !== SIGNED_OUT_KEY || !event.newValue) return;
       const at = Number(event.newValue);
       if (!Number.isFinite(at) || Date.now() - at > SIGNED_OUT_TTL_MS) return;
+      departure?.releaseDocument();
       setUser(null);
       window.location.replace('/login');
     };
 
+    const restore = (event: PageTransitionEvent) => { if (event.persisted) window.location.reload(); };
+    window.addEventListener('pageshow', restore);
     window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, []);
+    return () => { window.removeEventListener('storage', onStorage); window.removeEventListener('pageshow', restore); };
+  }, [departure]);
 
   /**
    * Sign in against the server. Credentials are checked server-side
@@ -182,7 +160,6 @@ export function AuthProvider({
     if (!signedIn) {
       throw new Error('Sign-in is temporarily unavailable. Try again shortly.');
     }
-    setUser(signedIn);
 
     return signedIn;
   }, []);
@@ -197,7 +174,8 @@ export function AuthProvider({
    * the user straight back to their dashboard.
    */
   const signOut = useCallback(async () => {
-    if (logoutPending.current) return;
+    if (logoutPending.current || departure?.confirmDeparture() === false) return;
+    setLogoutError('');
     logoutPending.current = true;
     setSigningOut(true);
     const post = (url: string) =>
@@ -226,10 +204,13 @@ export function AuthProvider({
       // Do NOT pretend the session ended. The cookie is HttpOnly, so a
       // live session would silently sign the user straight back in and
       // look like "sign out does nothing".
-      window.location.replace('/login?signout=failed');
+      logoutPending.current = false;
+      setSigningOut(false);
+      setLogoutError('Sign-out could not be confirmed. Reload to check your session before trying again.');
       return;
     }
 
+    departure?.releaseDocument();
     setUser(null);
 
     try {
@@ -239,21 +220,19 @@ export function AuthProvider({
     }
 
     window.location.replace('/login');
-  }, []);
+  }, [departure]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
-      isAuthenticated: user !== null,
-      isLoading,
       signIn,
       signOut,
       signingOut,
     }),
-    [user, isLoading, signIn, signOut, signingOut]
+    [user, signIn, signOut, signingOut]
   );
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={value}>{logoutError && <p role="alert">{logoutError}</p>}{children}</AuthContext.Provider>;
 }
 
 export function useAuth(): AuthContextValue {

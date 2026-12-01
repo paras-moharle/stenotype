@@ -1,19 +1,21 @@
 import { requireAdminPage } from '@/lib/admin/require-admin';
-import { listLoginHistory } from '@/lib/admin/list-login-history';
+import { listLoginHistoryPage } from '@/lib/admin/list-login-history';
 import { ADMIN_PAGE_SIZE } from '@/lib/pagination';
 import { LoginHistoryClient } from './login-history-client';
 
 export default async function LoginHistoryPage({
   searchParams,
-}: { searchParams: Promise<{ student?: string | string[] }> }) {
+}: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   await requireAdminPage();
-  const { student: rawStudent } = await searchParams;
-  const student = typeof rawStudent === 'string' ? rawStudent.slice(0, 128) : undefined;
-  const params = new URLSearchParams();
-  if (student) params.set('student', student);
-  const { attempts, pagination } = await listLoginHistory(params, ADMIN_PAGE_SIZE);
-  const rows = attempts.map(({ id, email, createdAt, success, ipAddress }) => ({
-    id, email, createdAt: createdAt.toISOString(), success, ipAddress,
-  }));
-  return <LoginHistoryClient key={student ?? ''} student={student} initial={{ rows, more: pagination.totalPages > 1 }} />;
+  const raw = await searchParams;
+  const filters = {
+    student: typeof raw.student === 'string' ? raw.student.slice(0, 128) : '',
+    email: typeof raw.email === 'string' ? raw.email.trim().slice(0, 200) : '',
+    success: raw.success === 'true' || raw.success === 'false' ? raw.success : '',
+  };
+  const params = new URLSearchParams({ ...filters, limit: String(ADMIN_PAGE_SIZE) });
+  if (typeof raw.page === 'string') params.set('page', raw.page);
+  const { rows, page, more } = await listLoginHistoryPage(params, ADMIN_PAGE_SIZE);
+  return <LoginHistoryClient key={params.toString()} filters={filters} page={page} more={more}
+    rows={rows.map(row => ({ ...row, createdAt: row.createdAt.toISOString() }))} />;
 }

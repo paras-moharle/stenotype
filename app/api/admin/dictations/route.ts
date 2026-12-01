@@ -1,3 +1,4 @@
+import { timeAdminMutation } from '@/lib/admin/mutation-timing';
 import { createHash, randomUUID } from 'node:crypto';
 import { rejectStorageGrowth } from '@/lib/db-capacity';
 import { readJson } from '@/lib/mutation-request';
@@ -21,7 +22,7 @@ export async function GET(request: Request) {
   return NextResponse.json(await listAdminDictations(new URL(request.url).searchParams));
 }
 
-export async function POST(request: Request) {
+async function postRoute(request: Request) {
   const gate = await requireAdmin(request);
   if (!gate.ok) return gate.response;
 
@@ -83,3 +84,5 @@ export async function POST(request: Request) {
   });
   return reply(value);
 }
+
+export const POST = timeAdminMutation('dictation.create', postRoute);

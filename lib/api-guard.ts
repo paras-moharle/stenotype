@@ -59,12 +59,16 @@ export type StudentGate =
  * active. INACTIVE and SUSPENDED are both blocked: an inactive student
  * must not be able to submit attempts or read student data.
  */
-export async function requireStudent(): Promise<StudentGate> {
+export async function requireStudent(timing?: { sessionMs: number; profileMs: number }): Promise<StudentGate> {
+  const start = performance.now();
   const gate = await requireUser();
+  const authorized = performance.now();
+  if (timing) timing.sessionMs = authorized - start;
   if (!gate.ok) return gate;
 
   const profile = await findStudentProfile(gate.userId);
 
+  if (timing) timing.profileMs = performance.now() - authorized;
   if (!profile) {
     return {
       ok: false,

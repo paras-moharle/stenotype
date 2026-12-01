@@ -1,0 +1,28 @@
+'use client';
+
+import Link from 'next/link';
+import { usePracticeDeparture } from '@/components/typing/practice-departure';
+import { useRouter } from 'next/navigation';
+import { forwardRef, useTransition, type ComponentPropsWithoutRef } from 'react';
+
+/** Independent transitions let a newer destination supersede a slow one. */
+export const WorkspaceLink = forwardRef<HTMLAnchorElement, ComponentPropsWithoutRef<typeof Link> & { href: string }>(
+  function WorkspaceLink({ href, children, ...props }, ref) {
+    const router = useRouter();
+    const departure = usePracticeDeparture();
+    const [pending, startTransition] = useTransition();
+    return <Link {...props} ref={ref} href={href} prefetch={false} aria-busy={pending || undefined}
+      onNavigate={event => {
+        event.preventDefault();
+        if (pending || departure?.confirmDeparture(href) === false) return;
+        if (href.startsWith('/student/results/')) {
+          performance.clearMarks('stenotype:result-open');
+          performance.mark('stenotype:result-open');
+        }
+        startTransition(() => router.push(href));
+      }}>
+      {children}
+      {pending && <span role="status" aria-label="Loading" className="inline-block size-3 shrink-0 animate-spin rounded-full border border-current border-r-transparent motion-reduce:animate-none" />}
+    </Link>;
+  }
+);

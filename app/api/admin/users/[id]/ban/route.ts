@@ -1,3 +1,4 @@
+import { timeAdminMutation } from '@/lib/admin/mutation-timing';
 import { readJson } from '@/lib/mutation-request';
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
@@ -11,7 +12,7 @@ import { isNotFoundError } from '@/lib/prisma-errors';
  * Admin-only: ban or unban a user.
  * Body: { banned: boolean, reason?: string }
  */
-export async function POST(
+async function postRoute(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -85,3 +86,5 @@ export async function POST(
     throw error;
   }
 }
+
+export const POST = timeAdminMutation('student.ban', postRoute);

@@ -37,11 +37,6 @@ test('protected layouts seed the client provider from the server session', () =>
   }
 });
 
-test('the provider skips its fetch when seeded', () => {
-  const source = read('lib/auth-provider.tsx');
-  assert.match(source, /if \(seeded\) return;/);
-});
-
 test('dictation metadata is fetched lazily, not on mount', () => {
   const source = read('components/typing/typing-client.tsx');
   assert.match(source, /mode !== 'dictation'/);

@@ -68,7 +68,7 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
   const [confirmName, setConfirmName] = useState('');
 
   function startAction(message: string) {
-    if (active.current || list.refreshing) return false;
+    if (active.current) return false;
     active.current = true;
     setProgress(message);
     setError(null);
@@ -250,7 +250,7 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
       setPurge(null);
       setEditing(null);
       setNewCredential('');
-      list.reload();
+      list.removeConfirmed(row => row.id === purge.id);
     } catch (failure) {
       if (failure instanceof DOMException || failure instanceof TypeError) {
         setError('The request ended before the server outcome was confirmed. Check the refreshed list before trying again.');

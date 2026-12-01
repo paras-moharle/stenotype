@@ -4,7 +4,7 @@ import { AuthProvider, type AppUser } from '@/lib/auth-provider';
 
 export function PublicChrome({ children, initialUser }: {
   children: React.ReactNode;
-  initialUser?: AppUser | null;
+  initialUser: AppUser | null;
 }) {
   return (
     <AuthProvider initialUser={initialUser}>

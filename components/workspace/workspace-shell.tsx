@@ -1,6 +1,6 @@
 'use client';
 
-import Link from 'next/link';
+import { WorkspaceLink as Link } from '@/components/ui/workspace-link';
 import { Activity, BookOpen, Library, Keyboard, LayoutDashboard, LogOut, User, Users } from 'lucide-react';
 import { Logo } from '@/components/site/logo';
 import { ThemeSwitch } from '@/components/ui/theme-switch';
@@ -34,7 +34,7 @@ export function WorkspaceShell({ children, role, pathname, contentClass }: {
       <header className="sticky top-0 z-40 border-b border-border bg-surface">
         <div className="flex min-h-16 items-center justify-between gap-2 px-4 md:px-6">
           <div className="flex min-w-0 items-center gap-3">
-            <Logo size="sm" />
+            <Logo href={links[0].href} size="sm" />
             <span className="hidden border-l border-border pl-3 text-sm text-muted-foreground sm:inline">
               {role === 'admin' ? 'Administration' : 'Student workspace'}
             </span>
@@ -53,7 +53,7 @@ export function WorkspaceShell({ children, role, pathname, contentClass }: {
           className="grid grid-cols-5 gap-1 border-b border-border bg-surface p-1.5 md:sticky md:top-16 md:flex md:h-[calc(100dvh-4rem)] md:flex-col md:self-start md:border-r md:border-b-0 md:p-2 xl:p-4">
           {links.map(({ href, label, icon: Icon }) => (
             <Link key={href} href={href} prefetch={false} title={label} aria-label={label}
-              aria-current={pathname === href ? 'page' : undefined}
+              aria-current={(pathname === href || (href !== '/admin' && pathname.startsWith(href + '/'))) ? 'page' : undefined}
               className="shell-nav-link min-w-0 justify-center gap-1 px-1 py-2 text-center text-[.69rem] max-md:flex-col xl:justify-start xl:gap-3 xl:px-3 xl:text-left xl:text-sm">
               <Icon className="size-4 shrink-0" aria-hidden />
               <span className="min-w-0 truncate md:hidden xl:inline">{label}</span>

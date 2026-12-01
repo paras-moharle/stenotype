@@ -80,21 +80,28 @@ test('sign-out clears the cookie and kills the session', { skip }, async () => {
       ['localhost', '127.0.0.1'].includes(new URL(base).hostname)) {
     const pool = new pg.Pool({ connectionString: database });
     try {
-      const aged = await pool.query(`
-        UPDATE "session" SET "updatedAt" = now() - interval '1 day', "expiresAt" = now() + interval '6 days'
-        WHERE "userId" = (SELECT id FROM "user" WHERE email = $1)
-        RETURNING "expiresAt"
-      `, [email]);
-      assert.equal(aged.rowCount, 1);
-      const page = await fetch(`${base}/student/dashboard`, { headers: { cookie } });
-      assert.equal(page.status, 200);
-      assert.equal(page.headers.getSetCookie().length, 0);
-      const stored = await pool.query('SELECT "expiresAt" FROM "session" WHERE "userId" = (SELECT id FROM "user" WHERE email = $1)', [email]);
-      assert.equal(+stored.rows[0].expiresAt, +aged.rows[0].expiresAt, 'render must leave renewal eligibility intact');
-      const renewed = await fetch(`${base}/api/auth/get-session`, { headers: { cookie } });
-      assert.equal(renewed.status, 200);
-      assert.match(cookieHeader(renewed.headers), /better-auth\.session_token=/);
-      assert.ok(Date.parse((await renewed.json()).session.expiresAt) > +aged.rows[0].expiresAt);
+      for (const hours of [4, 12, 24]) {
+        const aged = await pool.query(`
+          UPDATE "session" SET "updatedAt" = now() - ($2 * interval '1 hour'), "expiresAt" = now() + interval '7 days' - ($2 * interval '1 hour')
+          WHERE "userId" = (SELECT id FROM "user" WHERE email = $1)
+          RETURNING "expiresAt"
+        `, [email, hours]);
+        assert.equal(aged.rowCount, 1);
+        const page = await fetch(`${base}/student/dashboard`, { headers: { cookie } });
+        assert.equal(page.status, 200);
+        assert.equal(page.headers.getSetCookie().length, 0);
+        for (const [path, destination] of [['/', '/student/dashboard'], ['/about', '/student/dashboard'], ['/typing', '/student/typing'], ['/login', '/student/dashboard']]) {
+          const response = await fetch(base + path, { headers: { cookie }, redirect: 'manual' });
+          assert.equal(response.status, 307, path);
+          assert.equal(new URL(response.headers.get('location'), base).pathname, destination);
+        }
+        const stored = await pool.query('SELECT "expiresAt" FROM "session" WHERE "userId" = (SELECT id FROM "user" WHERE email = $1)', [email]);
+        assert.equal(+stored.rows[0].expiresAt, +aged.rows[0].expiresAt, 'render must leave renewal eligibility intact');
+        const renewed = await fetch(`${base}/api/auth/get-session`, { headers: { cookie } });
+        assert.equal(renewed.status, 200);
+        assert.match(cookieHeader(renewed.headers), /better-auth\.session_token=/);
+        assert.ok(Date.parse((await renewed.json()).session.expiresAt) > +aged.rows[0].expiresAt);
+      }
     } finally {
       await pool.end();
     }
@@ -134,12 +141,22 @@ test('local admin policy, provisioning and idempotent dictation history', {
   skip: !localSuite || !adminEmail || !adminPassword ? 'requires seeded loopback CI credentials' : false,
 }, async () => {
   async function call(path, { method = 'GET', cookie, body, headers = {} } = {}) {
-    return fetch(`${base}${path}`, {
+    const response = await fetch(`${base}${path}`, {
       method,
       redirect: 'manual',
       headers: { ...(method === 'GET' ? {} : jsonHeaders), ...(cookie ? { cookie } : {}), ...headers },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
+    if (method !== 'GET' && path.startsWith('/api/admin/')) {
+      const timing = response.headers.get('server-timing') ?? '';
+      assert.match(timing, /mutation;dur=[0-9.]+/);
+      assert.match(timing, /pg_roundtrip;dur=[0-9.]+;desc="statements=\d+"/);
+      if (process.env.STENO_REPORT_MUTATION_TIMING === '1') {
+        const operation = path.split('/').filter(part => ['students', 'dictations', 'results', 'ban', 'revoke-sessions'].includes(part)).join('/');
+        console.log(JSON.stringify({ method, operation, status: response.status, timing }));
+      }
+    }
+    return response;
   }
 
   async function signInResponse(email, password) {
@@ -163,6 +180,12 @@ test('local admin policy, provisioning and idempotent dictation history', {
   assert.equal((await signInResponse(adminEmail, 'incorrect-ci-password')).status, 401);
   const admin = await signIn(adminEmail, adminPassword);
   assert.equal((await call('/admin', { cookie: admin })).status, 200);
+  for (const path of ['/', '/about', '/typing', '/login', '/student/profile']) {
+    const response = await call(path, { cookie: admin });
+    assert.equal(response.status, 307, path);
+    assert.equal(new URL(response.headers.get('location'), base).pathname, '/admin', path);
+  }
+
   assert.equal((await call('/api/auth/admin/list-users', { cookie: admin })).status, 404);
 
   const adminSession = await call('/api/auth/get-session', { cookie: admin });
@@ -205,7 +228,7 @@ test('local admin policy, provisioning and idempotent dictation history', {
   const catalog = await call('/student/dictations?q=CI+dictation', { cookie: studentCookie });
   assert.equal(catalog.status, 200);
   const catalogHtml = await catalog.text();
-  assert.ok(catalogHtml.includes(`/student/results?dictationId=${dictation.id}`));
+  assert.ok(catalogHtml.includes(`/student/results/dictation/${dictation.id}`));
   assert.match(catalogHtml, /youtube\.com\/watch\?v=dQw4w9WgXcQ/);
   assert.match(catalogHtml, /View dictation/);
   assert.ok(catalogHtml.includes(`/student/typing?mode=dictation&amp;dictationId=${dictation.id}`));
@@ -362,8 +385,9 @@ test('local admin policy, provisioning and idempotent dictation history', {
   assert.equal((await post(replacementAttempt)).status, 200, 'failed replacementAttempt did not change the accepted result');
   const currentResults = await call(`/api/student/attempts?dictationId=${dictation.id}`, { cookie: otherStudent });
   assert.deepEqual((await currentResults.json()).attempts.map(result => result.id), [savedId]);
-  const detail = await call(`/student/results?dictationId=${dictation.id}`, { cookie: otherStudent });
-  assert.ok(detail.headers.get('location')?.endsWith(savedId) || (await detail.text()).includes(savedId));
+  const detail = await call(`/student/results/dictation/${dictation.id}`, { cookie: otherStudent });
+  assert.equal(detail.status, 200);
+  assert.match(await detail.text(), /Transcription review/);
 
 
   const studentAccount = `/api/admin/users/${student.user.id}`;

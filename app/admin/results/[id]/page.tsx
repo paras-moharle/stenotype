@@ -13,7 +13,7 @@ export default async function AdminResult({ params }: { params: Promise<{ id: st
     where: { id },
     select: {
       dictation: { select: { title: true } }, student: { select: { id: true, user: { select: { name: true } } } },
-      reference: { select: { transcript: true } }, referenceSnapshot: true, typedText: true,
+      reference: { select: { transcript: true } }, referenceSnapshot: true, typedText: true, scoreVersion: true,
       wpm: true, rawWpm: true, completion: true, accuracy: true, createdAt: true,
     },
   });
@@ -30,7 +30,7 @@ export default async function AdminResult({ params }: { params: Promise<{ id: st
         <dt className="text-sm text-muted-foreground">{label}</dt><dd className="stat-value">{value}</dd>
       </div>)}
     </dl>
-    {reference !== null ? <HistoricalReview reference={reference} typed={result.typedText} /> :
+    {reference !== null ? <HistoricalReview reference={reference} typed={result.typedText} scoreVersion={result.scoreVersion} /> :
       <div className="panel space-y-2 p-5">
         <p>The saved reference is unavailable for this result.</p>
         <p className="whitespace-pre-wrap wrap-anywhere font-mono">{result.typedText}</p>

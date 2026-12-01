@@ -1,3 +1,4 @@
+import { timeAdminMutation } from '@/lib/admin/mutation-timing';
 import { rejectStorageGrowth } from '@/lib/db-capacity';
 import { readJson } from '@/lib/mutation-request';
 import { randomUUID } from 'node:crypto';
@@ -21,7 +22,7 @@ export async function GET(request: Request) {
   return NextResponse.json(await listAdminStudents(new URL(request.url).searchParams));
 }
 
-export async function POST(request: Request) {
+async function postRoute(request: Request) {
   const gate = await requireAdmin(request);
   if (!gate.ok) return gate.response;
 
@@ -82,3 +83,5 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Failed to create student.' }, { status: 500 });
   }
 }
+
+export const POST = timeAdminMutation('student.create', postRoute);

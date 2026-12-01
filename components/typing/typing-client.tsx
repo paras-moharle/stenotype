@@ -1,5 +1,7 @@
 'use client';
 
+import { usePracticeDepartureGuard } from './practice-departure';
+import { WorkspaceLink } from '@/components/ui/workspace-link';
 import {
   useState,
   useEffect,
@@ -12,7 +14,6 @@ import { CompletionPanel } from './completion-panel';
 import { useDictationSubmission, type PracticeTicket } from './use-dictation-submission';
 import { useTypingAlignment } from './use-typing-alignment';
 import { useTypingClock } from './use-typing-clock';
-import Link from 'next/link';
 import { Youtube } from 'lucide-react';
 import { dictationMetadata, type DictationMetadata } from '@/lib/dictation-catalog';
 import { youtubeWatchUrl } from '@/lib/youtube';
@@ -30,7 +31,6 @@ import {
   Lock,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { useAuth } from '@/lib/use-auth';
 import { Modal } from '@/components/ui/modal';
 import { ChoiceMenu } from '@/components/ui/choice-menu';
 import { Button } from '@/components/ui/button';
@@ -123,15 +123,11 @@ export default function TypingClient({
   initialDictation,
   initialPassage,
 }: TypingClientProps) {
-  const showModes = variant === 'student';
+  const showFreeBlindControl = variant === 'student';
   const isPublic = variant === 'public';
   const router = useRouter();
 
-  // Auth state comes from the shared provider. On protected pages it is
-  // server-seeded, so this is known on first paint; on the public home
-  // it resolves once and unlocks the member tabs.
-  const { isAuthenticated: authenticated, user } = useAuth();
-  const canUseDictation = !isPublic || user?.role === 'student';
+  const canUseDictation = !isPublic;
 
   const [mode, setMode] = useState<Mode>(initialMode);
   const [duration, setDuration] = useState<Duration>(30);
@@ -207,22 +203,6 @@ export default function TypingClient({
   const dictationScore = useDictationSubmission(submission);
   const dictationTranscript = dictationScore.result?.reference ?? '';
 
-  useEffect(() => {
-    if (isPublic && !authenticated && mode !== 'free') {
-      // Auth resolves after mount; drop a member-only mode once we know
-      // the visitor is a guest.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setMode('free');
-      setTyped('');
-      setInputLimitReached(false);
-      setShowFreeReference(true);
-      setCustomText('');
-      setCustomInput('');
-      resetClock();
-      setState('idle');
-    }
-  }, [isPublic, authenticated, mode, resetClock]);
-
   const inputRef = useRef<HTMLInputElement>(null);
   const currentCharRef = useRef<HTMLSpanElement | null>(null);
   const resultRef = useRef<HTMLDivElement>(null);
@@ -256,17 +236,15 @@ export default function TypingClient({
 
   const reference = useMemo(() => {
     if (mode === 'dictation') {
-      if (isPublic && !authenticated) return '';
       return dictationTranscript; // Populated after scoring for review.
     }
 
     if (mode === 'custom') {
-      if (isPublic && !authenticated) return '';
       return customText;
     }
 
     return practiceReference(passage?.text ?? '', passageLength, duration);
-  }, [mode, dictationTranscript, customText, passage, isPublic, authenticated, passageLength, duration]);
+  }, [mode, dictationTranscript, customText, passage, passageLength, duration]);
 
   const localEnvelope = useMemo(() => reference && mode !== 'dictation' ? scoringEnvelope(reference) : undefined, [mode, reference]);
   const scoredReferenceWords = useMemo(() => countScoredWords(reference), [reference]);
@@ -575,8 +553,6 @@ export default function TypingClient({
 
   const applyBlindMode = useCallback(
     (blind: boolean) => {
-      if (isPublic && !authenticated) return;
-
       if (mode === 'custom') setCustomBlind(blind);
       else if (mode === 'free') setShowFreeReference(!blind);
       setBlindConfirm(null);
@@ -586,12 +562,10 @@ export default function TypingClient({
       resetClock();
       restoreTypingFocus();
     },
-    [isPublic, authenticated, mode, resetClock, restoreTypingFocus]
+    [mode, resetClock, restoreTypingFocus]
   );
 
   const applyCustom = () => {
-    if (isPublic && !authenticated) return;
-
     const check = inspectCustomText(customInput);
     if (!check.ok) return;
 
@@ -606,15 +580,9 @@ export default function TypingClient({
   };
 
   const hasUnfinishedWork = Boolean(typed && (state === 'running' || (mode === 'dictation' && !dictationScore.result)));
-  const confirmDiscard = () => !hasUnfinishedWork ||
-    window.confirm('Discard this unfinished practice? Your typed work will be lost.');
-
-  useEffect(() => {
-    if (!hasUnfinishedWork || mode === 'free') return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [hasUnfinishedWork, mode]);
+  const confirmDiscard = useCallback(() => !hasUnfinishedWork ||
+    window.confirm('Discard this unfinished practice? Your typed work will be lost.'), [hasUnfinishedWork]);
+  usePracticeDepartureGuard(hasUnfinishedWork, confirmDiscard);
 
   const openCustomEditor = () => {
     setCustomInput(customText);
@@ -662,15 +630,17 @@ export default function TypingClient({
               }} />
               <ModeTab compact active={mode === 'dictation'} icon={Headphones} label="Dictation" locked={!canUseDictation}
                 onClick={() => {
-                  if (pendingPassage.current || (mode !== 'dictation' && !confirmDiscard())) return;
+                  if (mode !== 'dictation' && !confirmDiscard()) return;
                   if (canUseDictation) setMode('dictation');
                   else router.push('/login');
                 }} />
-              <ModeTab compact active={mode === 'custom'} icon={ClipboardPaste} label="Custom" locked={isPublic && !authenticated}
+              <ModeTab compact active={mode === 'custom'} icon={ClipboardPaste} label="Custom" locked={isPublic}
                 onClick={() => {
-                  if (pendingPassage.current) return;
-                  if (isPublic && !authenticated) router.push('/login');
-                  else if (!customText) openCustomEditor();
+                  if (isPublic) {
+                    if (confirmDiscard()) router.push('/login');
+                    return;
+                  }
+                  if (!customText) openCustomEditor();
                   else if (mode === 'custom' || confirmDiscard()) setMode('custom');
                 }} />
             </div>
@@ -719,7 +689,7 @@ export default function TypingClient({
             Could not load a passage. <button type="button" className="underline" onClick={async () => { if (await changePassage(...failedSelection)) restart(); }}>Try again</button>
           </p>
         )}
-        {showModes && mode === 'free' && <div className="mt-3 border-t border-border pt-3">
+        {showFreeBlindControl && mode === 'free' && <div className="mt-3 border-t border-border pt-3">
               <button
                 type="button"
                 onClick={() => setBlindConfirm(isBlind ? 'disable' : 'enable')}
@@ -788,8 +758,8 @@ export default function TypingClient({
             </div>
             <div className="flex flex-wrap gap-2">
               {video && <Button asChild variant="outline"><a href={video} target="_blank" rel="noopener noreferrer" className="gap-2"><Youtube size={16} aria-hidden /> Open on YouTube <span className="sr-only">(new tab)</span></a></Button>}
-              <Button asChild variant="outline"><Link href={libraryHref} prefetch={false} onClick={event => { if (!confirmDiscard()) event.preventDefault(); }}>Dictation library</Link></Button>
-              {isCounted && <Button asChild variant="outline"><Link prefetch={false} href={`/student/results?dictationId=${encodeURIComponent(selectedDictationId)}`}>Results</Link></Button>}
+              <Button asChild variant="outline"><WorkspaceLink href={libraryHref}>Dictation library</WorkspaceLink></Button>
+              {isCounted && <Button asChild variant="outline"><WorkspaceLink href={`/student/results/dictation/${encodeURIComponent(selectedDictationId)}`}>Results</WorkspaceLink></Button>}
             </div>
           </div>
           {dictation ? <p className="text-sm text-muted-foreground">Typing starts the elapsed clock.{video && ' YouTube plays independently.'}</p>
@@ -831,7 +801,7 @@ export default function TypingClient({
                 ? 'Pick a dictation to start.'
                 : 'No passage available.'}
           </p>
-          {showModes && mode === 'custom' && (
+          {mode === 'custom' && (
             <Button
               onClick={openCustomEditor}
               className="mt-4 gap-1.5"
