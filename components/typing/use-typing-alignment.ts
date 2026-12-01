@@ -32,16 +32,18 @@ export function useTypingAlignment(reference: string, typed: string, enabled: bo
       return () => clearTimeout(timer);
     }
 
+    let disposed = false;
     let active: { id: number; input: Input } | null = null;
     let latest: Input | null = null;
     let id = 0;
     let watchdog: ReturnType<typeof setTimeout> | undefined;
     const fail = () => {
+      if (disposed) return;
       clearTimeout(watchdog);
       setUnavailable(true);
     };
     const pump = () => {
-      if (active || !latest) return;
+      if (disposed || active || !latest) return;
       active = { id: ++id, input: latest };
       latest = null;
       try {
@@ -58,7 +60,7 @@ export function useTypingAlignment(reference: string, typed: string, enabled: bo
       pump();
     };
     worker.onmessage = ({ data }: MessageEvent<Answer & { id: number }>) => {
-      if (!active || active.id !== data.id) return;
+      if (disposed || !active || active.id !== data.id) return;
       clearTimeout(watchdog);
       setAnswer({ input: active.input, answer: data });
       active = null;
@@ -67,6 +69,7 @@ export function useTypingAlignment(reference: string, typed: string, enabled: bo
     worker.onerror = fail;
     worker.onmessageerror = fail;
     return () => {
+      disposed = true;
       enqueue.current = null;
       clearTimeout(watchdog);
       worker.terminate();

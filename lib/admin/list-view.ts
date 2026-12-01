@@ -2,12 +2,17 @@ import { ADMIN_PAGE_SIZE, parsePageNumber } from '@/lib/pagination';
 
 type SearchParams = Record<string, string | string[] | undefined>;
 
-export function readAdminListView(params: SearchParams) {
+export function readAdminListView(params: SearchParams | Pick<URLSearchParams, 'get'>) {
+  const first = (name: string) => {
+    if (typeof params.get === 'function') return params.get(name) ?? undefined;
+    const value = (params as SearchParams)[name];
+    return Array.isArray(value) ? value[0] : value;
+  };
   return {
-    query: typeof params.q === 'string' ? params.q.trim().slice(0, 200) : '',
-    status: typeof params.status === 'string' ? params.status : '',
-    category: typeof params.category === 'string' ? params.category : '',
-    page: Math.min(400, parsePageNumber(params.page)),
+    query: (first('q') ?? '').trim().slice(0, 200),
+    status: first('status') ?? '',
+    category: first('category') ?? '',
+    page: Math.min(400, parsePageNumber(first('page'))),
   };
 }
 

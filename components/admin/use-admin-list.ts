@@ -10,7 +10,7 @@ export type AdminListSeed<Row> = { rows: Row[]; more: boolean; view: View };
 
 export function useAdminList<Row>(resource: 'students' | 'dictations', initial: AdminListSeed<Row>) {
   const url = useSearchParams();
-  const view = url ? readAdminListView(Object.fromEntries(url)) : initial.view;
+  const view = url ? readAdminListView(url) : initial.view;
   const { page, status, category } = view;
   const committed = view.query;
   const [draft, setDraft] = useState<{ committed: string; value: string } | null>(null);
@@ -33,7 +33,7 @@ export function useAdminList<Row>(resource: 'students' | 'dictations', initial: 
   };
   const changeView = useCallback((change: Partial<View>, replace = false) => {
     const target = new URL(window.location.href);
-    const next = { ...readAdminListView(Object.fromEntries(target.searchParams)), ...change };
+    const next = { ...readAdminListView(target.searchParams), ...change };
     for (const [key, value] of Object.entries({ q: next.query, status: next.status, category: next.category, page: next.page > 1 ? String(next.page) : '' })) {
       if (value) target.searchParams.set(key, value);
       else target.searchParams.delete(key);
@@ -57,7 +57,10 @@ export function useAdminList<Row>(resource: 'students' | 'dictations', initial: 
   }, [query, committed, changeView]);
 
   useEffect(() => {
-    if (seeded.current && key === JSON.stringify([initialScope, 0])) return;
+    if (seeded.current && key === JSON.stringify([initialScope, 0])) {
+      if (initial.view.page > 1 && !initial.rows.length) changeView({ page: 1 }, true);
+      return;
+    }
     seeded.current = false;
 
     const controller = new AbortController();
@@ -67,9 +70,9 @@ export function useAdminList<Row>(resource: 'students' | 'dictations', initial: 
         const response = await fetch(`/api/admin/${resource}?${scope}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) });
         if (!response.ok) throw new Error();
         const data = await response.json();
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && adminListRequest(readAdminListView(new URLSearchParams(window.location.search))).toString() === scope) {
           if (page > 1 && data[resource].length === 0) {
-            changeView({ page: page - 1 }, true);
+            changeView({ page: 1 }, true);
             return;
           }
           setSettled({ key, scope, rows: data[resource], more: data.page.hasMore });
@@ -85,7 +88,7 @@ export function useAdminList<Row>(resource: 'students' | 'dictations', initial: 
       controller.abort();
       if (activeRequest.current === controller) activeRequest.current = null;
     };
-  }, [key, scope, page, resource, initialScope, changeView]);
+  }, [key, scope, page, resource, initialScope, initial.view.page, initial.rows.length, changeView]);
 
   const current = settled?.scope === scope ? settled : undefined;
   return {
@@ -96,7 +99,11 @@ export function useAdminList<Row>(resource: 'students' | 'dictations', initial: 
     changeStatus(value: string) { changeView({ status: value, query: query.trim().slice(0, 200), page: 1 }); setDraft(null); },
     changeQuery(value: string) { setDraft({ committed, value }); },
     page,
-    setPage(value: number) { changeView({ page: value }); setDraft(null); },
+    setPage(value: number) {
+      const text = query.trim().slice(0, 200);
+      changeView({ query: text, page: text === committed ? value : 1 });
+      setDraft(null);
+    },
     rows: current?.rows ?? [],
     more: Boolean(current?.more && page < LAST_PAGE),
     loading: !current,

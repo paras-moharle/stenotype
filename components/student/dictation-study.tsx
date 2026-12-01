@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import Link from 'next/link';
+import { WorkspaceLink } from '@/components/ui/workspace-link';
 import { BookOpen, Copy, Keyboard, Youtube } from 'lucide-react';
 import { Modal } from '@/components/ui/modal';
 import { Button } from '@/components/ui/button';
@@ -90,7 +90,7 @@ function StudyDialog({ item, practiceHref, onClose }: { item: DictationMetadata;
           {video && <Button asChild variant="outline" className="gap-2">
             <a href={video} target="_blank" rel="noopener noreferrer"><Youtube size={16} aria-hidden /> Open on YouTube <span className="sr-only">(new tab)</span></a>
           </Button>}
-          {content && <Button asChild className="gap-2"><Link href={practiceHref} prefetch={false}><Keyboard size={16} aria-hidden /> Practice</Link></Button>}
+          {content && <Button asChild className="gap-2"><WorkspaceLink href={practiceHref}><Keyboard size={16} aria-hidden /> Practice</WorkspaceLink></Button>}
         </div>
         <p role="status" className="empty:hidden mt-2 text-xs text-muted-foreground">{copyStatus}</p>
       </footer>

@@ -29,7 +29,7 @@ export default function AboutPage() {
           <Headphones className="mb-3 size-5 text-brand" aria-hidden />
           <h2 className="text-h2 font-semibold">Student dictations</h2>
           <p className="my-3 max-w-prose text-muted-foreground">Student accounts give you access to published dictations, your results history, and the option to practise with your own text.</p>
-          <Button asChild variant="outline"><Link href="/login">Student sign in</Link></Button>
+          <Button asChild variant="outline"><Link href="/login" prefetch={false}>Student sign in</Link></Button>
         </section>
       </div>
       <section className="grid gap-6 border-b border-border py-8 md:grid-cols-[1fr_2fr]">

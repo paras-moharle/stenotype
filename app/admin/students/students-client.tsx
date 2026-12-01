@@ -222,6 +222,12 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
       });
       const data = await response.json().catch(() => null);
       if (!response.ok || !data?.password) throw new Error(data?.error ?? 'Password reset could not be confirmed.');
+      const withResetCredential = (current: Student | null) => current?.id === student.id ? {
+        ...current,
+        user: { ...current.user, updatedAt: data.credentialRevision, _count: { sessions: 0 } },
+      } : current;
+      setOriginal(withResetCredential);
+      setEditing(withResetCredential);
       setNewCredential(data.password);
       setResetValue('');
       setToast(`${student.user.name}: password reset; sessions revoked.`);
@@ -245,7 +251,14 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
         body: JSON.stringify({ action: 'purge', confirmName, expectedResults: purge._count.typingAttempts }),
       });
       const data = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(data?.error ?? 'Deletion could not be confirmed.');
+      if (!response.ok) {
+        if ([404, 409].includes(response.status) || response.status >= 500) {
+          setPurge(null);
+          setEditing(null);
+          list.reload();
+        }
+        throw new Error(data?.error ?? 'Deletion could not be confirmed.');
+      }
       setToast(`${purge.user.name} and ${data.deletedResults} saved results deleted.`);
       setPurge(null);
       setEditing(null);

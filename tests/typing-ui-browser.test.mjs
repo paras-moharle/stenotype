@@ -470,7 +470,10 @@ test('authenticated catalog actions load the exact dictation, leaving the active
     await cdp.send('Page.navigate', { url: practiceUrl });
     await cdp.waitFor("location.pathname === '/student/typing' && !!document.querySelector('[data-typing-input]')");
   };
-  await practiceReady();
+  await cdp.click("document.querySelector('button[aria-label=Free]')");
+  await cdp.waitFor("document.querySelector('button[aria-label=Free]')?.getAttribute('aria-pressed') === 'true'");
+  await cdp.click("document.querySelector('button[aria-label=Dictation]')");
+  await cdp.waitFor(`document.querySelector('[aria-label="Selected dictation"] h2')?.textContent === ${JSON.stringify(title)} && !!document.querySelector('[data-typing-input]')`);
   const replacement = await saveResult(transcript.replace('private', 'public'));
   assert.equal(replacement.id, first.id);
   assert.ok(replacement.accuracy < first.accuracy);
@@ -519,6 +522,33 @@ test('authenticated catalog actions load the exact dictation, leaving the active
   await cdp.evaluate('window.confirm = () => true');
   await cdp.click(signOut);
   await cdp.waitFor("location.pathname === '/login' && !!document.querySelector('#email')");
+
+  await cdp.focus("document.querySelector('#email')");
+  await cdp.send('Input.insertText', { text: process.env.SMOKE_EMAIL });
+  await cdp.focus("document.querySelector('#password')");
+  await cdp.send('Input.insertText', { text: process.env.SMOKE_PASSWORD });
+  await cdp.click("document.querySelector('form button[type=submit]')");
+  await cdp.waitFor("location.pathname === '/student/dashboard' && !!document.querySelector('h1')");
+  await cdp.click(`document.querySelector('nav a[href="/student/typing"]')`);
+  await cdp.waitFor("location.pathname === '/student/typing' && !!document.querySelector('[data-typing-input]')");
+  await cdp.focus("document.querySelector('[data-typing-input]')");
+  await cdp.send('Input.insertText', { text: typed });
+  await cdp.waitFor(`document.querySelector('[data-typing-input]').value === ${JSON.stringify(typed)}`);
+  const accounts = await fetch(origin + '/api/admin/students?q=' + encodeURIComponent(process.env.SMOKE_EMAIL),
+    { headers: { Cookie: admin } }).then(response => response.json());
+  const account = accounts.students.find(student => student.user.email === process.env.SMOKE_EMAIL);
+  assert.ok(account);
+  const revoke = await fetch(origin + '/api/admin/users/' + account.user.id + '/revoke-sessions', {
+    method: 'POST', headers: { ...headers, Cookie: admin },
+  });
+  assert.equal(revoke.status, 200);
+  await cdp.evaluate(`window.confirm = () => { window.unexpectedPrompt = true; return false; };
+    const realNow = Date.now.bind(Date); Date.now = () => realNow() + 5 * 3600000;
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control' })); true`);
+  await cdp.waitFor("document.querySelector('[role=alert]')?.textContent.includes('Your session changed')");
+  assert.equal(await cdp.evaluate('Boolean(window.unexpectedPrompt)'), false);
+  assert.equal(await cdp.evaluate("document.querySelector('[data-typing-input]').value"), typed);
+  assert.equal(await cdp.evaluate(`document.querySelector('textarea[aria-label="Your unsaved transcription"]').value`), typed);
 
   // Use a separate tab to exercise administrator deletion.
   const debuggerOrigin = new URL(page.webSocketDebuggerUrl.replace(/^ws:/, 'http:')).origin;

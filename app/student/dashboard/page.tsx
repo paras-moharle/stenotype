@@ -3,7 +3,7 @@ import { db } from '@/lib/db';
 import { dictationAttemptsWhere } from '@/lib/dictation-history';
 import { requireStudentPage } from '@/lib/student-session';
 import { formatISTDate } from '@/lib/datetime';
-import Link from 'next/link';
+import { WorkspaceLink } from '@/components/ui/workspace-link';
 import { Headphones, BarChart3, Keyboard, TrendingUp } from 'lucide-react';
 
 export const dynamic = 'force-dynamic';
@@ -71,9 +71,8 @@ export default async function StudentDashboardPage() {
           </h2>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {availableDictations.map((dictation) => (
-              <Link
+              <WorkspaceLink
                 key={dictation.id}
-                prefetch={false}
                 href={`/student/typing?mode=dictation&dictationId=${dictation.id}`}
                 className="card-sheen group rounded-3xl border border-border/70 bg-brand-soft p-5 shadow-card transition-all duration-300  hover:border-brand/30 hover:shadow-pop"
               >
@@ -86,7 +85,7 @@ export default async function StudentDashboardPage() {
                 <p className="text-sm text-muted-foreground">
                   {dictation.category}
                 </p>
-              </Link>
+              </WorkspaceLink>
             ))}
           </div>
         </section>
@@ -140,8 +139,7 @@ function ShortcutCard({
   href: string;
 }) {
   return (
-    <Link
-      prefetch={false}
+    <WorkspaceLink
       href={href}
       className="card-sheen group rounded-3xl border border-border/70 bg-brand-soft p-5 shadow-card transition-all duration-300  hover:border-brand/30 hover:shadow-pop"
     >
@@ -150,7 +148,7 @@ function ShortcutCard({
       </span>
       <h3 className="font-medium text-foreground transition-colors group-hover:text-brand">{title}</h3>
       <p className="text-sm text-muted-foreground">{description}</p>
-    </Link>
+    </WorkspaceLink>
   );
 }
 

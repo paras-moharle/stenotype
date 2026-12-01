@@ -134,7 +134,7 @@ export function AdminDictationsClient({ initial }: { initial: AdminListSeed<Dict
 
   const [loadingEdit, setLoadingEdit] = useState(false);
   const handleEdit = async (dictation: Dictation) => {
-    if (loadingEdit) return;
+    if (active.current || loadingEdit) return;
     setLoadingEdit(true);
     setError(null);
     try {
@@ -229,7 +229,13 @@ export function AdminDictationsClient({ initial }: { initial: AdminListSeed<Dict
         body: JSON.stringify({ confirmTitle, expectedResults: purge._count.typingAttempts }),
       });
       const data = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(data?.error ?? 'Deletion could not be confirmed.');
+      if (!response.ok) {
+        if ([404, 409].includes(response.status) || response.status >= 500) {
+          setPurge(null);
+          list.reload();
+        }
+        throw new Error(data?.error ?? 'Deletion could not be confirmed.');
+      }
       setToast(`${purge.title} and ${data.deletedResults} saved results deleted.`);
       list.removeConfirmed(row => row.id === purge.id);
       setPurge(null);
@@ -290,7 +296,7 @@ export function AdminDictationsClient({ initial }: { initial: AdminListSeed<Dict
           <Button
             size="icon"
             variant="outline"
-            disabled={loadingEdit}
+            disabled={saving || loadingEdit}
             onClick={() => handleEdit(d)}
             aria-label={`Edit ${d.title}`}
             title="Edit"

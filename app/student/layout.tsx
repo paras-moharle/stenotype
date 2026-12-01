@@ -26,6 +26,7 @@ export default async function StudentLayout({
 
   return (
     <AuthProvider
+      key={current.id}
       renewSessionAt={current.session.session.updatedAt.getTime() + SESSION_RENEWAL_SECONDS * 1000}
       // Already resolved on the server: no second session fetch, and no
       // "Sign in" flash before the real name paints.

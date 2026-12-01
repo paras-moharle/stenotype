@@ -27,17 +27,23 @@ type AuthContextValue = {
   signIn: (email: string, password: string) => Promise<AppUser>;
   signOut: () => Promise<void>;
   signingOut: boolean;
+  logoutError: string;
+  sessionExpired: boolean;
+  recheckSession: () => void;
+  sessionCheck: 'idle' | 'pending' | 'unavailable' | 'ended' | 'different';
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-/**
- * Cross-tab sign-out signal. The `storage` event only fires in *other*
- * tabs, so a tab that was left open on the dashboard drops its local
- * user state and bounces to /login as soon as one tab signs out.
- */
-const SIGNED_OUT_KEY = 'stenotype:signed-out-at';
-const SIGNED_OUT_TTL_MS = 10_000;
+const SESSION_CHANGED = 'stenotype:session-changed';
+
+function notifySessionChanged() {
+  try {
+    localStorage.setItem(SESSION_CHANGED, String(Date.now()));
+  } catch {
+    // Session changes still apply through the server cookie.
+  }
+}
 
 /**
  * Shares the signed-in user across a route area.
@@ -62,74 +68,98 @@ export function AuthProvider({
   initialUser: AppUser | null;
   renewSessionAt?: number;
 }) {
-
-  const [user, setUser] = useState<AppUser | null>(initialUser ?? null);
   const [signingOut, setSigningOut] = useState(false);
   const [logoutError, setLogoutError] = useState('');
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const [sessionCheck, setSessionCheck] = useState<AuthContextValue['sessionCheck']>('idle');
   const logoutPending = useRef(false);
   const departure = usePracticeDeparture();
+  const checks = useRef<{ cancel: () => void; check: (manual: boolean) => void } | null>(null);
+  const ownerId = initialUser?.id;
 
-  // Reads in server renders cannot emit cookies. Renew an eligible
-  // session in a browser request, only when there is foreground activity.
   useEffect(() => {
-    if (renewSessionAt === undefined) return;
-    let eligibleAt = renewSessionAt;
-    let pending = false;
-    const controller = new AbortController();
-    const renew = async () => {
-      if (pending || logoutPending.current || document.visibilityState !== 'visible' || Date.now() < eligibleAt) return;
-      pending = true;
-      // Avoid sending another request on every key if connectivity is down.
+    let eligibleAt = renewSessionAt ?? Infinity;
+    let inFlight: AbortController | null = null;
+    let ended = false;
+    const cancel = () => { inFlight?.abort(); inFlight = null; };
+
+    function sessionChanged() {
+      ended = true;
+      if (departure?.isGuarded()) {
+        if (ownerId) setSessionExpired(true);
+        return;
+      }
+      window.location.reload();
+    }
+
+    async function check(manual: boolean) {
+      if (!ownerId || inFlight || logoutPending.current ||
+        (!manual && (ended || document.visibilityState !== 'visible' || Date.now() < eligibleAt))) return;
+      const controller = new AbortController();
+      inFlight = controller;
       eligibleAt = Date.now() + 60_000;
+      if (manual) setSessionCheck('pending');
       try {
-        const response = await fetch('/api/auth/get-session', { cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) });
-        if (!response.ok || controller.signal.aborted || logoutPending.current) return;
-        const data = await response.json();
-        if (data === null && !controller.signal.aborted && !logoutPending.current) {
-          // A live draft remains available for copying if its session has
-          // expired. Protected reads and saves still go through the server.
-          if (departure?.confirmDeparture() !== false) {
-            departure?.releaseDocument();
+        const response = await fetch('/api/auth/get-session', {
+          cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
+        });
+        if (!response.ok && response.status !== 401) throw new Error('Session unavailable');
+        const data = response.status === 401 ? null : await response.json();
+        if (controller.signal.aborted || logoutPending.current) return;
+        if (data === null || data?.user?.banned || (data?.user?.id && data.user.id !== ownerId)) {
+          ended = true;
+          if (departure?.isGuarded() || manual) {
+            setSessionExpired(true);
+            setSessionCheck(data?.user?.id && data.user.id !== ownerId ? 'different' : 'ended');
+          } else {
             window.location.replace('/login');
           }
+          return;
         }
-        if (!controller.signal.aborted && !logoutPending.current && data?.session?.updatedAt) {
-          eligibleAt = new Date(data.session.updatedAt).getTime() + SESSION_RENEWAL_SECONDS * 1000;
-        }
+        if (data?.user?.id !== ownerId || !data?.session?.updatedAt) throw new Error('Session unavailable');
+        ended = false;
+        eligibleAt = Date.parse(data.session.updatedAt) + SESSION_RENEWAL_SECONDS * 1000;
+        setSessionExpired(false);
+        if (manual) setSessionCheck('idle');
       } catch {
-        // A transport failure does not imply revocation.
+        if (manual && !controller.signal.aborted) setSessionCheck('unavailable');
       } finally {
-        pending = false;
+        if (inFlight === controller) inFlight = null;
       }
+    }
+
+    checks.current = { cancel, check };
+    const renew = () => void check(false);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== SESSION_CHANGED || !event.newValue) return;
+      const at = Number(event.newValue);
+      if (!Number.isFinite(at) || Math.abs(Date.now() - at) > 10_000) return;
+      cancel();
+      sessionChanged();
     };
-    void renew();
-    document.addEventListener('visibilitychange', renew);
-    window.addEventListener('pointerdown', renew, { passive: true });
-    window.addEventListener('keydown', renew, { passive: true });
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) { cancel(); sessionChanged(); }
+    };
+    if (ownerId) {
+      renew();
+      document.addEventListener('visibilitychange', renew);
+      window.addEventListener('pointerdown', renew, { passive: true });
+      window.addEventListener('keydown', renew, { passive: true });
+    }
+    window.addEventListener('pageshow', restore);
+    window.addEventListener('storage', onStorage);
     return () => {
-      controller.abort();
+      cancel();
+      checks.current = null;
       document.removeEventListener('visibilitychange', renew);
       window.removeEventListener('pointerdown', renew);
       window.removeEventListener('keydown', renew);
+      window.removeEventListener('pageshow', restore);
+      window.removeEventListener('storage', onStorage);
     };
-  }, [departure, renewSessionAt]);
+  }, [departure, ownerId, renewSessionAt]);
 
-  // Sign out in one tab → drop the user in every other tab.
-  useEffect(() => {
-    const onStorage = (event: StorageEvent) => {
-      if (event.key !== SIGNED_OUT_KEY || !event.newValue) return;
-      const at = Number(event.newValue);
-      if (!Number.isFinite(at) || Date.now() - at > SIGNED_OUT_TTL_MS) return;
-      departure?.releaseDocument();
-      setUser(null);
-      window.location.replace('/login');
-    };
-
-    const restore = (event: PageTransitionEvent) => { if (event.persisted) window.location.reload(); };
-    window.addEventListener('pageshow', restore);
-    window.addEventListener('storage', onStorage);
-    return () => { window.removeEventListener('storage', onStorage); window.removeEventListener('pageshow', restore); };
-  }, [departure]);
+  const recheckSession = useCallback(() => checks.current?.check(true), []);
 
   /**
    * Sign in against the server. Credentials are checked server-side
@@ -161,6 +191,7 @@ export function AuthProvider({
       throw new Error('Sign-in is temporarily unavailable. Try again shortly.');
     }
 
+    notifySessionChanged();
     return signedIn;
   }, []);
 
@@ -178,8 +209,10 @@ export function AuthProvider({
     setLogoutError('');
     logoutPending.current = true;
     setSigningOut(true);
-    const post = (url: string) =>
-      fetch(url, {
+    checks.current?.cancel();
+    let signedOut = false;
+    try {
+      const response = await fetch('/api/auth/sign-out', {
         method: 'POST',
         credentials: 'same-origin',
         cache: 'no-store',
@@ -187,18 +220,10 @@ export function AuthProvider({
         body: JSON.stringify({}),
         signal: AbortSignal.timeout(30_000),
       });
-
-    const attempt = async (url: string) => {
-      try {
-        const res = await post(url);
-        return res.ok;
-      } catch {
-        return false;
-      }
-    };
-
-    const signedOut =
-      await attempt('/api/auth/sign-out');
+      signedOut = response.ok;
+    } catch {
+      // An interrupted response does not confirm server-side revocation.
+    }
 
     if (!signedOut) {
       // Do NOT pretend the session ended. The cookie is HttpOnly, so a
@@ -211,28 +236,25 @@ export function AuthProvider({
     }
 
     departure?.releaseDocument();
-    setUser(null);
-
-    try {
-      localStorage.setItem(SIGNED_OUT_KEY, String(Date.now()));
-    } catch {
-      /* storage disabled */
-    }
-
+    notifySessionChanged();
     window.location.replace('/login');
   }, [departure]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
-      user,
+      user: signingOut || sessionExpired ? null : initialUser,
       signIn,
       signOut,
       signingOut,
+      logoutError,
+      sessionExpired,
+      recheckSession,
+      sessionCheck,
     }),
-    [user, signIn, signOut, signingOut]
+    [initialUser, signIn, signOut, signingOut, logoutError, sessionExpired, recheckSession, sessionCheck]
   );
 
-  return <AuthContext.Provider value={value}>{logoutError && <p role="alert">{logoutError}</p>}{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth(): AuthContextValue {
@@ -241,4 +263,8 @@ export function useAuth(): AuthContextValue {
     throw new Error('useAuth must be used within <AuthProvider>');
   }
   return ctx;
+}
+
+export function useOptionalAuth(): AuthContextValue | null {
+  return useContext(AuthContext);
 }

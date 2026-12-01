@@ -1,5 +1,5 @@
 import { validDictationId } from '@/lib/dictation-catalog';
-import Link from 'next/link';
+import { WorkspaceLink } from '@/components/ui/workspace-link';
 import { redirect } from 'next/navigation';
 import { formatISTDateTime } from '@/lib/datetime';
 import { StudentHeader } from '@/components/student/student-header';
@@ -49,11 +49,11 @@ export default async function StudentResultsPage({
           <ul className="divide-y divide-border rounded-xl border border-border bg-surface md:hidden">
             {attempts.map((attempt) => (
               <li key={attempt.id}>
-                <Link prefetch={false} href={`/student/results/${attempt.id}`} className="block p-4 hover:bg-accent">
+                <WorkspaceLink href={`/student/results/${attempt.id}`} className="block p-4 hover:bg-accent">
                   <span className="block font-semibold">{attempt.dictation?.title ?? 'Dictation result'}</span>
                   <span className="block text-sm text-muted-foreground">{formatISTDateTime(attempt.createdAt)}</span>
                   <span className="mt-2 block text-sm">{attempt.wpm} net WPM · {attempt.accuracy}% attempted accuracy · {attempt.completion}% complete</span>
-                </Link>
+                </WorkspaceLink>
               </li>
             ))}
           </ul>
@@ -83,7 +83,7 @@ export default async function StudentResultsPage({
                       {formatISTDateTime(attempt.createdAt)}
                     </td>
                     <td className="px-4 py-3">
-                      <Link prefetch={false} href={`/student/results/${attempt.id}`} className="font-medium text-brand underline-offset-4 hover:underline">{attempt.dictation?.title ?? 'Dictation result'}</Link>
+                      <WorkspaceLink href={`/student/results/${attempt.id}`} className="inline-flex items-center gap-1.5 font-medium text-brand underline-offset-4 hover:underline">{attempt.dictation?.title ?? 'Dictation result'}</WorkspaceLink>
                       <span className="ml-1 text-xs text-muted-foreground">
                         {attempt.dictation?.category ?? ''}
                       </span>

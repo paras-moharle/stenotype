@@ -2,6 +2,7 @@
 
 import { usePracticeDepartureGuard } from './practice-departure';
 import { WorkspaceLink } from '@/components/ui/workspace-link';
+import { useOptionalAuth } from '@/lib/use-auth';
 import {
   useState,
   useEffect,
@@ -126,6 +127,7 @@ export default function TypingClient({
   const showFreeBlindControl = variant === 'student';
   const isPublic = variant === 'public';
   const router = useRouter();
+  const sessionExpired = useOptionalAuth()?.sessionExpired ?? false;
 
   const canUseDictation = !isPublic;
 
@@ -433,16 +435,20 @@ export default function TypingClient({
     if (!duplicate && value !== typed) commitTyped(value);
   };
 
+  const focusFrame = useRef(0);
   const restoreTypingFocus = useCallback(() => {
     // Only explicit practice actions restore focus. On touch screens,
     // leave opening the virtual keyboard to a tap on the typing surface.
     if (!window.matchMedia('(pointer: fine)').matches) return;
     const trigger = document.activeElement;
-    requestAnimationFrame(() => {
+    cancelAnimationFrame(focusFrame.current);
+    focusFrame.current = requestAnimationFrame(() => {
       if (document.activeElement !== trigger && document.activeElement !== document.body) return;
       inputRef.current?.focus();
     });
   }, []);
+
+  useEffect(() => () => cancelAnimationFrame(focusFrame.current), []);
 
   const restart = useCallback(() => {
     composing.current = false;
@@ -512,7 +518,7 @@ export default function TypingClient({
   useEffect(() => {
     if (state !== 'complete') return;
 
-    requestAnimationFrame(() => {
+    const frame = requestAnimationFrame(() => {
       const target = resultRef.current;
 
       target?.scrollIntoView({
@@ -520,6 +526,7 @@ export default function TypingClient({
         block: 'start',
       });
     });
+    return () => cancelAnimationFrame(frame);
   }, [state, alignment]);
 
   const emptyAlignment = useMemo(() => align('', ''), []);
@@ -579,7 +586,7 @@ export default function TypingClient({
     restoreTypingFocus();
   };
 
-  const hasUnfinishedWork = Boolean(typed && (state === 'running' || (mode === 'dictation' && !dictationScore.result)));
+  const hasUnfinishedWork = Boolean((typed || compositionDraft) && (state === 'running' || (mode === 'dictation' && !dictationScore.result)));
   const confirmDiscard = useCallback(() => !hasUnfinishedWork ||
     window.confirm('Discard this unfinished practice? Your typed work will be lost.'), [hasUnfinishedWork]);
   usePracticeDepartureGuard(hasUnfinishedWork, confirmDiscard);
@@ -616,6 +623,14 @@ export default function TypingClient({
   const wordsTyped = (text: string) => countScoredWords(text);
 
 
+  const switchMode = (nextMode: Mode) => {
+    if (mode === 'dictation' && nextMode !== 'dictation' && submissionRun) {
+      setDictation(null);
+      setDictationsState('loading');
+    }
+    setMode(nextMode);
+  };
+
   return (
     <div className="space-y-2 sm:space-y-4">
       <section ref={markTypingReady} className="practice-console" aria-label="Typing test settings">
@@ -626,12 +641,12 @@ export default function TypingClient({
               <ModeTab compact active={mode === 'free'} icon={Sparkles} label="Free" onClick={() => {
                 if (pendingPassage.current || (mode !== 'free' && !confirmDiscard())) return;
                 if (isPublic && isBlind) setShowFreeReference(true);
-                setMode('free');
+                switchMode('free');
               }} />
               <ModeTab compact active={mode === 'dictation'} icon={Headphones} label="Dictation" locked={!canUseDictation}
                 onClick={() => {
                   if (mode !== 'dictation' && !confirmDiscard()) return;
-                  if (canUseDictation) setMode('dictation');
+                  if (canUseDictation) switchMode('dictation');
                   else router.push('/login');
                 }} />
               <ModeTab compact active={mode === 'custom'} icon={ClipboardPaste} label="Custom" locked={isPublic}
@@ -641,7 +656,7 @@ export default function TypingClient({
                     return;
                   }
                   if (!customText) openCustomEditor();
-                  else if (mode === 'custom' || confirmDiscard()) setMode('custom');
+                  else if (mode === 'custom' || confirmDiscard()) switchMode('custom');
                 }} />
             </div>
           </div>
@@ -915,6 +930,12 @@ export default function TypingClient({
         <details className="reference-preview" key={reference}>
           <summary>Preview passage <span>{referenceWords} words</span></summary>
           <p>{reference}</p>
+        </details>
+      )}
+      {sessionExpired && !isFinished && typed && (
+        <details className="panel p-4">
+          <summary className="cursor-pointer text-sm font-medium">Copy your transcription</summary>
+          <textarea readOnly value={typed} aria-label="Your unsaved transcription" className="field mt-2 min-h-28 font-mono" />
         </details>
       )}
       </section>}

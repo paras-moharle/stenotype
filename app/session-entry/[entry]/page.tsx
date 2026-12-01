@@ -13,6 +13,5 @@ export default async function SessionEntry({ params }: { params: Promise<{ entry
   if (!['home', 'about', 'typing'].includes(entry)) notFound();
   const access = await resolvePublicAccess(entry === 'typing' ? '/student/typing' : '/student/dashboard');
   if (access === 'denied') redirect('/login?denied=1');
-  if (entry === 'typing') redirect('/');
   return <PublicChrome initialUser={null}>{entry === 'about' ? <About /> : <Home />}</PublicChrome>;
 }

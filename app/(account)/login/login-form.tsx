@@ -39,6 +39,7 @@ export default function LoginForm({ denied }: { denied: boolean }) {
         <div className="mb-6 text-center">
           <Link
             href="/"
+            prefetch={false}
             className="inline-flex items-center gap-2 rounded-full border border-border/60 bg-surface/50 px-4 py-2 text-sm text-muted-foreground transition-all hover:border-brand/30 hover:text-foreground"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
@@ -147,6 +148,7 @@ export default function LoginForm({ denied }: { denied: boolean }) {
           Just want to try typing?{' '}
           <Link
             href="/"
+            prefetch={false}
             className="font-medium text-brand transition-colors hover:text-brand/80"
           >
             Start practising without signing in

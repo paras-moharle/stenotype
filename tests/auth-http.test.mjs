@@ -441,8 +441,13 @@ test('local admin policy, provisioning and idempotent dictation history', {
   assert.deepEqual(resetCalls.map(value => value.status).sort(), [200, 409]);
   const resetResponse = resetCalls.find(value => value.status === 200);
   assert.match(resetResponse.headers.get('cache-control'), /no-store/);
-  const replacement = (await resetResponse.json()).password;
+  const { password: replacement, credentialRevision } = await resetResponse.json();
   assert.equal(typeof replacement, 'string');
+  assert.ok(Date.parse(credentialRevision) > Date.parse(managed.user.updatedAt));
+  const unchangedAccess = await call(studentPath, { method: 'POST', cookie: admin, body: {
+    action: 'set-access', enabled: true, expectedCredentialRevision: credentialRevision,
+  } });
+  assert.equal(unchangedAccess.status, 200, 'the password reset response supplies the next usable account revision');
   assert.equal((await call('/api/student/attempts', { cookie: updatedLogin })).status, 401);
   assert.equal((await signInResponse(nextEmail, password)).status, 401);
   const replacementCookie = await signIn(nextEmail, replacement);

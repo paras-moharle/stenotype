@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePracticeDeparture } from '@/components/typing/practice-departure';
 import { useRouter } from 'next/navigation';
-import { forwardRef, useTransition, type ComponentPropsWithoutRef } from 'react';
+import { forwardRef, useEffect, useRef, useTransition, type ComponentPropsWithoutRef } from 'react';
 
 /** Independent transitions let a newer destination supersede a slow one. */
 export const WorkspaceLink = forwardRef<HTMLAnchorElement, ComponentPropsWithoutRef<typeof Link> & { href: string }>(
@@ -11,10 +11,22 @@ export const WorkspaceLink = forwardRef<HTMLAnchorElement, ComponentPropsWithout
     const router = useRouter();
     const departure = usePracticeDeparture();
     const [pending, startTransition] = useTransition();
+    const navigation = useRef<(() => void) | null>(null);
+    useEffect(() => {
+      if (!pending) {
+        navigation.current?.();
+        navigation.current = null;
+      }
+    }, [pending]);
+    useEffect(() => () => navigation.current?.(), []);
+
     return <Link {...props} ref={ref} href={href} prefetch={false} aria-busy={pending || undefined}
       onNavigate={event => {
         event.preventDefault();
-        if (pending || departure?.confirmDeparture(href) === false) return;
+        if (navigation.current) return;
+        const finish = departure ? departure.beginNavigation(href) : () => {};
+        if (!finish) return;
+        navigation.current = finish;
         if (href.startsWith('/student/results/')) {
           performance.clearMarks('stenotype:result-open');
           performance.mark('stenotype:result-open');

@@ -26,7 +26,7 @@ const navigation = {
 export function WorkspaceShell({ children, role, pathname, contentClass }: {
   children: React.ReactNode; role: 'student' | 'admin'; pathname: string; contentClass: string;
 }) {
-  const { user, signOut, signingOut } = useAuth();
+  const { user, signOut, signingOut, logoutError, sessionExpired, recheckSession, sessionCheck } = useAuth();
   const links = navigation[role];
 
   return (
@@ -42,7 +42,7 @@ export function WorkspaceShell({ children, role, pathname, contentClass }: {
           <div className="flex shrink-0 items-center gap-1">
             <span className="hidden max-w-40 truncate px-2 text-sm text-muted-foreground sm:inline" title={user?.name}>{user?.name}</span>
             <ThemeSwitch />
-            <button type="button" onClick={signOut} className="shell-nav-link size-11 justify-center p-0" disabled={signingOut} aria-label={signingOut ? 'Signing out…' : 'Sign out'} title="Sign out">
+            <button type="button" onClick={signOut} className="shell-nav-link size-11 justify-center p-0" disabled={signingOut || sessionExpired} aria-label={signingOut ? 'Signing out…' : 'Sign out'} title="Sign out">
               {signingOut ? <span role="status" className="text-xs">Wait…</span> : <LogOut className="size-4" aria-hidden />}
             </button>
           </div>
@@ -60,7 +60,27 @@ export function WorkspaceShell({ children, role, pathname, contentClass }: {
             </Link>
           ))}
         </nav>
-        <main id="main-content" tabIndex={-1} className={contentClass}>{children}</main>
+        <main id="main-content" tabIndex={-1} className={contentClass}>
+          {logoutError && (
+            <div role="alert" className="mb-4 rounded-2xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+              {logoutError}
+            </div>
+          )}
+          {sessionExpired && (
+            <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-foreground">
+              <span>Your session changed. Copy your draft or sign in with the same account in another tab.</span>
+              <div className="flex flex-wrap gap-3">
+                <a href="/login" target="_blank" rel="noopener noreferrer" className="font-medium text-brand underline underline-offset-4">
+                  Sign in (new tab)
+                </a>
+                <button type="button" disabled={sessionCheck === 'pending'} onClick={recheckSession} className="font-medium text-brand underline underline-offset-4">
+                  Check session
+                </button>
+              </div>
+            </div>
+          )}
+          {children}
+        </main>
       </div>
     </div>
   );

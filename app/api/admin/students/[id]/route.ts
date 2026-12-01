@@ -147,12 +147,13 @@ async function postRoute(request: Request, { params }: { params: Promise<{ id: s
     });
     if (credentials.length !== 1) return 'missing';
     await tx.account.update({ where: { id: credentials[0].id }, data: { password: hash } });
-    await tx.user.update({ where: { id: user.id }, data: { updatedAt: new Date(Math.max(Date.now(), user.updatedAt.getTime() + 1)) } });
+    const updatedAt = new Date(Math.max(Date.now(), user.updatedAt.getTime() + 1));
+    await tx.user.update({ where: { id: user.id }, data: { updatedAt } });
     await tx.session.deleteMany({ where: { userId: user.id } });
-    return 'updated';
+    return { credentialRevision: updatedAt.toISOString() };
   });
-  if (outcome !== 'updated') return NextResponse.json({ error: 'Account changed or has no local credential. Reopen it before resetting.' }, { status: 409 });
-  return NextResponse.json({ password }, { headers: { 'Cache-Control': 'private, no-store' } });
+  if (typeof outcome === 'string') return NextResponse.json({ error: 'Account changed or has no local credential. Reopen it before resetting.' }, { status: 409 });
+  return NextResponse.json({ password, ...outcome }, { headers: { 'Cache-Control': 'private, no-store' } });
 }
 
 async function deleteRoute(request: Request, { params }: { params: Promise<{ id: string }> }) {

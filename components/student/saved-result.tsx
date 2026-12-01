@@ -1,5 +1,5 @@
 import { measureDbAcquisition } from '@/lib/db-timing';
-import Link from 'next/link';
+import { WorkspaceLink } from '@/components/ui/workspace-link';
 import { notFound } from 'next/navigation';
 import { db } from '@/lib/db';
 import { formatISTDateTime } from '@/lib/datetime';
@@ -36,13 +36,13 @@ export async function SavedResult({ id, dictationId }: { id: string; dictationId
   if (!attempt) {
     if (dictationId === undefined) notFound();
     return <section><StudentHeader title="My result" description="You have no saved result for this dictation." />
-      <Link href="/student/dictations" prefetch={false}>Dictation library</Link></section>;
+      <WorkspaceLink href="/student/dictations" className="inline-flex items-center gap-1.5">Dictation library</WorkspaceLink></section>;
   }
   const reference = attempt.reference?.transcript ?? attempt.referenceSnapshot;
 
   return (
     <div className="space-y-6" data-result-request={trace}>
-      <Link href="/student/results" prefetch={false} className="shell-nav-link">All results</Link>
+      <WorkspaceLink href="/student/results" className="shell-nav-link">All results</WorkspaceLink>
       <StudentHeader title={attempt.dictation?.title ?? 'Dictation result'} description={formatISTDateTime(attempt.createdAt)} />
       <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[
