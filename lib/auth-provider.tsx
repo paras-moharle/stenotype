@@ -86,7 +86,10 @@ export function AuthProvider({
     function sessionChanged() {
       ended = true;
       if (departure?.isGuarded()) {
-        if (ownerId) setSessionExpired(true);
+        if (ownerId) {
+          setSessionExpired(true);
+          setSessionCheck('idle');
+        }
         return;
       }
       window.location.reload();

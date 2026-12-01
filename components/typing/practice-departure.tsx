@@ -19,15 +19,15 @@ const DepartureContext = createContext<Departure | null>(null);
 
 export function PracticeDepartureProvider({ children }: { children: ReactNode }) {
   const guard = useRef<(() => boolean) | null>(null);
-  const approved = useRef<{ guard: () => boolean } | null>(null);
+  const pending = useRef<{ href: string; guard: (() => boolean) | null } | null>(null);
   const register = useCallback((confirm: () => boolean) => {
     guard.current = confirm;
-    approved.current = null;
+    if (pending.current) pending.current.guard = null;
     const warn = (event: BeforeUnloadEvent) => {
       if (guard.current === confirm) event.preventDefault();
     };
     const clearConfirmed = () => {
-      if (approved.current?.guard === confirm) approved.current = null;
+      if (pending.current?.guard === confirm) pending.current.guard = null;
     };
     // Next.js Back/Forward is frequently a same-document traversal, so
     // beforeunload alone only protects browser navigations to a new document.
@@ -46,7 +46,7 @@ export function PracticeDepartureProvider({ children }: { children: ReactNode })
       window.removeEventListener('beforeunload', warn);
       window.removeEventListener('input', clearConfirmed, true);
       if (guard.current === confirm) guard.current = null;
-      if (approved.current?.guard === confirm) approved.current = null;
+      if (pending.current?.guard === confirm) pending.current.guard = null;
     };
   }, []);
   const confirmDeparture = useCallback((href?: string) => {
@@ -55,17 +55,17 @@ export function PracticeDepartureProvider({ children }: { children: ReactNode })
   }, []);
   const beginNavigation = useCallback((href: string) => {
     const current = guard.current;
-    if (new URL(href, window.location.href).href === window.location.href) return null;
-    if (!current) return () => {};
-    if (approved.current?.guard !== current && !current()) return null;
-    const intent = { guard: current };
-    approved.current = intent;
-    return () => { if (approved.current === intent) approved.current = null; };
+    const destination = new URL(href, window.location.href).href;
+    if (destination === window.location.href || destination === pending.current?.href) return null;
+    if (current && pending.current?.guard !== current && !current()) return null;
+    const intent = { href: destination, guard: current };
+    pending.current = intent;
+    return () => { if (pending.current === intent) pending.current = null; };
   }, []);
   const isGuarded = useCallback(() => guard.current !== null, []);
   const releaseDocument = useCallback(() => {
     guard.current = null;
-    approved.current = null;
+    pending.current = null;
   }, []);
   const value = useMemo(() => ({ register, confirmDeparture, beginNavigation, isGuarded, releaseDocument }), [register, confirmDeparture, beginNavigation, isGuarded, releaseDocument]);
   return <DepartureContext.Provider value={value}>{children}</DepartureContext.Provider>;

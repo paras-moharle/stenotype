@@ -51,10 +51,29 @@ Administrator HTTP tests exercised creation, edits, email changes, ban/restore, 
 - [ ] Reproduce the reported multi-second transcript and result tails. Correlate the client marks with server trace IDs, route timing, redirects and platform request summaries. Determine browser blocking, invocation startup, upstream network wait, database driver and PostgreSQL execution separately.
 - [ ] Validate ordinary Browser Back/Forward and long-lived sessions on representative mobile and desktop devices. Compare distributions from the target geography before judging the production hanging issue resolved.
 
-## Deferred to Phase 3
+## Hydrogen audit and Phase 3 checkpoint
 
-- [ ] Establish browser parity before extracting a small explicit practice-attempt reducer. Snapshot mode, limits, scoring version and ticket on first valid input. Carry attempt identity through clock, worker and submission callbacks.
-- [ ] Evaluate CSP violations and script/style compatibility in isolation before proposing enforcement.
+Local candidate work lives in `/home/paras/Work/stenotype-workspace-boundaries` on `fix/workspace-boundaries`. The comparison checkpoint is `b261bbf`. The separate checkout at `/home/paras/Projects/stenotype-fixes` is on `fix/reliability-v3`.
+
+| Finding | Disposition | Evidence |
+|---|---|---|
+| H1, consumed ticket reused | Fixed | Dictation → Free → Dictation requests a fresh ticket for a new run. The Chromium test saves again without reloading and checks replacement under the same result ID. Retrying the same finished run keeps its original submission identity. |
+| H2, passive validation interrupts typing | Fixed | An expired session shows a copyable draft and a nonblocking alert. Recovery checks the original account. Chromium simulates the expired response while typing, asserts zero prompts and the exact draft, and restores the real session through the check. HTTP tests cover server-side revocation. |
+| M1, missing student navigation feedback | Fixed | The unprefetched dashboard, library, study, results and pagination links use the guarded transition. Existing workspace boundaries remain in place. |
+| M2, stale credential revision | Fixed | The reset transaction returns its committed revision. Both modal snapshots update while preserving unsaved edits. The HTTP test proves that the next account action accepts the revision. |
+| M3, inconsistent administrator reconciliation | Fixed | Dictation edit waits for an in-flight mutation. Missing, conflicting or unconfirmed deletions reload the list. A stale purge closes its outdated confirmation. Server-side checks still govern deletion. |
+| M4, repeated prompts on superseding navigation | Fixed locally | Approval applies to the pending navigation and the current draft. A throttled Chromium test held Profile while Dictations took over after one confirmation. |
+| M5, public prefetch and stale-cookie redirect | Partially resolved | Public auth links avoid prefetch. With an invalid cookie, local `/typing` now returns private guest content directly instead of redirecting to `/`. Cookie-free `/typing` still redirects from its prerendered response. Verify the managed cache in Preview. An external reverse proxy would need to bypass public-route cache for session cookies. |
+| M6, native same-document traversal | Partially resolved | Chromium covers cancelable Back and Forward. Navigation API support and browser cancelability still determine whether a confirmation can intercept a same-document traversal. |
+| L1, bare sign-out error | Fixed | The workspace displays the styled, accessible error. |
+| L2, stale session and filters | Fixed locally | Workspace providers derive identity from their server seed and reset on account change. Student and dictation pagination commits a pending search and normalizes mismatched URLs. |
+| L3, callback cleanup and timing | Fixed for current callbacks | Animation frames, obsolete passage responses and worker callbacks are discarded on reset or unmount. PostgreSQL timing sums driver operations, which can overlap. The installed Prisma adapter uses the instrumented promise and callback paths. |
+
+Phase 3 uses a reducer for each run’s ready, running and finished states. First input captures mode, duration, reference visibility, scoring envelope and ticket as applicable. Timers and workers are scoped to the run. Submission uses the finished snapshot and carries the same key across retries. The private session and result API responses explicitly prohibit storage. CSP stays report-only pending hosted compatibility evidence.
+
+Warm HTTP observations used 24 alternating requests per build and the same synthetic PostgreSQL database. A second comparison used 12 warm mobile-Chromium page loads per build with 3× CPU and 80 ms simulated latency. Median guest typing readiness was 149.3 → 149.7 ms. Guest Home returned 0 initial browser session requests in each build. Dictation document time to response headers was 4.7 → 4.9 ms median, and Study API time to headers was 2.0 → 2.2 ms median. These samples establish local behavior and leave hosted tail latency open.
+
+Final local verification passed TypeScript, ESLint, production builds, Prisma validation and schema drift checks, the legacy fixture, 205 offline tests, 3 PostgreSQL tests, 3 authenticated HTTP tests, 4 Chromium smoke tests, 11 throttled Chromium tests, and the capacity test. The offline run gated 18 cases. The corresponding dedicated runs had zero skips. The high and critical dependency audit found no known advisories.
 
 ## Deferred to Phase 4
 

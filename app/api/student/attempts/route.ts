@@ -32,5 +32,5 @@ export async function GET(request: Request) {
     take: 50,
   });
 
-  return NextResponse.json({ attempts });
+  return NextResponse.json({ attempts }, { headers: { 'Cache-Control': 'private, no-store' } });
 }

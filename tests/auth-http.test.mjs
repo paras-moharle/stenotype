@@ -99,6 +99,7 @@ test('sign-out clears the cookie and kills the session', { skip }, async () => {
         assert.equal(+stored.rows[0].expiresAt, +aged.rows[0].expiresAt, 'render must leave renewal eligibility intact');
         const renewed = await fetch(`${base}/api/auth/get-session`, { headers: { cookie } });
         assert.equal(renewed.status, 200);
+        assert.match(renewed.headers.get('cache-control') ?? '', /private, no-store/);
         assert.match(cookieHeader(renewed.headers), /better-auth\.session_token=/);
         assert.ok(Date.parse((await renewed.json()).session.expiresAt) > +aged.rows[0].expiresAt);
       }

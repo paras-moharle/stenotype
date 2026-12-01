@@ -87,7 +87,11 @@ async function handlePublicAuth(request: Request) {
       });
     }
   }
-  return request.method === 'GET' ? handler.GET(request) : handler.POST(request);
+  if (request.method !== 'GET') return handler.POST(request);
+  const result = await handler.GET(request);
+  const headers = new Headers(result.headers);
+  headers.set('Cache-Control', 'private, no-store');
+  return new Response(result.body, { status: result.status, headers });
 }
 
 async function publicAuth(request: Request) {

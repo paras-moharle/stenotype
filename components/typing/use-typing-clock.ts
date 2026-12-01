@@ -1,42 +1,18 @@
-import { useCallback, useEffect, useState } from 'react';
-import { finishTime, typingDeadline } from '@/lib/typing/clock';
+import { useEffect, useState, type Dispatch } from 'react';
+import { attemptDeadline, type Attempt, type AttemptAction } from '@/lib/typing/attempt';
 
-export function useTypingClock(running: boolean, duration: number, timed: boolean, onFinish: () => void) {
-  const [startedAt, setStartedAt] = useState<number | null>(null);
-  const [finishedAt, setFinishedAt] = useState<number | null>(null);
-  const [clockNow, setClockNow] = useState(0);
-  const deadline = typingDeadline(startedAt, duration, timed);
-  const elapsedMs = startedAt === null
-    ? 0
-    : Math.max(0, Math.round((finishedAt ?? clockNow) - startedAt));
-
-  const reset = useCallback(() => {
-    setStartedAt(null);
-    setFinishedAt(null);
-    setClockNow(0);
-  }, []);
-
-  const start = useCallback(() => {
-    const now = performance.now();
-    setStartedAt(now);
-    setClockNow(now);
-    setFinishedAt(null);
-  }, []);
-
-  const finish = useCallback((at = performance.now()) => {
-    setFinishedAt((previous) => previous ?? finishTime(at, deadline));
-    onFinish();
-  }, [deadline, onFinish]);
+export function useTypingClock(attempt: Attempt, dispatch: Dispatch<AttemptAction>) {
+  const [sample, setSample] = useState<{ id: number; now: number }>();
+  const id = attempt.id;
+  const startedAt = attempt.phase === 'running' ? attempt.startedAt : null;
+  const deadline = attempt.phase === 'running' ? attemptDeadline(attempt) : null;
 
   useEffect(() => {
-    if (!running) return;
+    if (startedAt === null) return;
     const tick = () => {
       const now = performance.now();
-      if (deadline !== null && now >= deadline) {
-        finish(deadline);
-      } else {
-        setClockNow(now);
-      }
+      if (deadline !== null && now >= deadline) dispatch({ type: 'finish', id, now });
+      else setSample({ id, now });
     };
     const timer = window.setInterval(tick, 250);
     const onVisible = () => {
@@ -47,7 +23,9 @@ export function useTypingClock(running: boolean, duration: number, timed: boolea
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [deadline, finish, running]);
+  }, [id, startedAt, deadline, dispatch]);
 
-  return { deadline, elapsedMs, finish, reset, start };
+  if (attempt.phase === 'finished') return attempt.elapsedMs;
+  if (startedAt === null || sample?.id !== id) return 0;
+  return Math.max(0, Math.round(sample.now - startedAt));
 }

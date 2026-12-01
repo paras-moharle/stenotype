@@ -1,10 +1,11 @@
 'use client';
 
 import { usePracticeDepartureGuard } from './practice-departure';
-import { WorkspaceLink } from '@/components/ui/workspace-link';
+import { useWorkspaceNavigation, WorkspaceLink } from '@/components/ui/workspace-link';
 import { useOptionalAuth } from '@/lib/use-auth';
 import {
   useState,
+  useReducer,
   useEffect,
   useRef,
   useMemo,
@@ -12,13 +13,13 @@ import {
   useLayoutEffect,
 } from 'react';
 import { CompletionPanel } from './completion-panel';
-import { useDictationSubmission, type PracticeTicket } from './use-dictation-submission';
+import { useDictationSubmission } from './use-dictation-submission';
 import { useTypingAlignment } from './use-typing-alignment';
 import { useTypingClock } from './use-typing-clock';
+import { attemptDeadline, attemptReducer, initialAttempt, type AttemptConfig, type PracticeTicket } from '@/lib/typing/attempt';
 import { Youtube } from 'lucide-react';
 import { dictationMetadata, type DictationMetadata } from '@/lib/dictation-catalog';
 import { youtubeWatchUrl } from '@/lib/youtube';
-import { useRouter } from 'next/navigation';
 import {
   RotateCcw,
   ArrowRight,
@@ -126,12 +127,14 @@ export default function TypingClient({
 }: TypingClientProps) {
   const showFreeBlindControl = variant === 'student';
   const isPublic = variant === 'public';
-  const router = useRouter();
+  const guestSignIn = useWorkspaceNavigation('/login');
   const sessionExpired = useOptionalAuth()?.sessionExpired ?? false;
 
   const canUseDictation = !isPublic;
 
-  const [mode, setMode] = useState<Mode>(initialMode);
+  const [draftMode, setDraftMode] = useState<Mode>(initialMode);
+  const [attempt, dispatch] = useReducer(attemptReducer, initialAttempt);
+  const mode = attempt.phase === 'ready' ? draftMode : attempt.config.mode;
   const [duration, setDuration] = useState<Duration>(30);
   const [customDuration, setCustomDuration] = useState<Duration>(0);
   const [passageLength, setPassageLength] = useState<'full' | 'short'>('full');
@@ -179,29 +182,25 @@ export default function TypingClient({
   const [draftBlind, setDraftBlind] = useState(false);
   const [passage, setPassage] = useState(initialPassage);
 
-  const [typed, setTyped] = useState('');
+  const typed = attempt.phase === 'ready' ? '' : attempt.typed;
   const [inputLimitReached, setInputLimitReached] = useState(false);
   const [compositionDraft, setCompositionDraft] = useState<string | null>(null);
   const composing = useRef(false);
   const compositionCommit = useRef<string | null>(null);
-  const [state, setState] = useState<TestState>('idle');
+  const state = attempt.phase === 'ready' ? 'idle' : attempt.phase === 'finished' ? 'complete' : 'running';
   const [settingsExpanded, setSettingsExpanded] = useState(false);
-  const activeDuration = mode === 'custom' ? customDuration : mode === 'free' && passageLength === 'full' ? duration : 0;
+  const draftDuration = mode === 'custom' ? customDuration : mode === 'free' && passageLength === 'full' ? duration : 0;
+  const activeDuration = attempt.phase === 'ready' ? draftDuration : attempt.config.mode === 'dictation' ? 0 : attempt.config.duration;
   const timed = activeDuration > 0;
-  const onFinish = useCallback(() => setState('complete'), []);
-  const { deadline, elapsedMs, finish, reset: resetClock, start: startClock } =
-    useTypingClock(state === 'running', activeDuration, timed, onFinish);
+  const elapsedMs = useTypingClock(attempt, dispatch);
   const [showFreeReference, setShowFreeReference] = useState(true);
-  const showReference = mode === 'free' ? showFreeReference : mode === 'custom' && !customBlind;
-  const [blindConfirm, setBlindConfirm] = useState<null | 'enable' | 'disable'>(
-    null
-  );
-  const [submissionRun, setSubmissionRun] = useState<(PracticeTicket & { passageId: string }) | null>(null);
-  const submission = useMemo(() => (
-    state === 'complete' && mode === 'dictation' && submissionRun && submissionRun.passageId === selectedDictationId
-      ? { ...submissionRun, typed, elapsedMs }
-      : null
-  ), [state, mode, selectedDictationId, submissionRun, typed, elapsedMs]);
+  const draftShowReference = mode === 'free' ? showFreeReference : mode === 'custom' && !customBlind;
+  const showReference = attempt.phase === 'ready' ? draftShowReference : attempt.config.mode !== 'dictation' && attempt.config.showReference;
+  const [blindConfirm, setBlindConfirm] = useState<null | 'enable' | 'disable'>(null);
+  const submission = useMemo(() => {
+    if (attempt.phase !== 'finished' || attempt.config.mode !== 'dictation') return null;
+    return { ...attempt.config.ticket, passageId: attempt.config.passageId, typed: attempt.typed, elapsedMs: attempt.elapsedMs };
+  }, [attempt]);
   const dictationScore = useDictationSubmission(submission);
   const dictationTranscript = dictationScore.result?.reference ?? '';
 
@@ -210,33 +209,44 @@ export default function TypingClient({
   const resultRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const passageHistory = useRef<string[] | null>(null);
-  const pendingPassage = useRef(false);
+  const pendingPassage = useRef<AbortController | null>(null);
   const [passageLoading, setPassageLoading] = useState(false);
   const [failedSelection, setFailedSelection] = useState<[Category, Duration, string?] | null>(null);
 
   const changePassage = useCallback(async (nextCategory: Category, nextDuration: Duration, previousId?: string) => {
     if (pendingPassage.current) return false;
-    pendingPassage.current = true;
+    const request = new AbortController();
+    pendingPassage.current = request;
     setPassageLoading(true);
     setFailedSelection(null);
     try {
       const history = passageHistory.current ?? readPassageHistory();
       const next = await generatePassage({ category: nextCategory, seconds: nextDuration, previousId, history });
+      if (request.signal.aborted) return false;
       passageHistory.current = rememberPassage(next.id, history);
       setPassage(next);
       setCategory(nextCategory);
       setDuration(nextDuration);
       return true;
     } catch {
-      setFailedSelection([nextCategory, nextDuration, previousId]);
+      if (!request.signal.aborted) setFailedSelection([nextCategory, nextDuration, previousId]);
       return false;
     } finally {
-      pendingPassage.current = false;
-      setPassageLoading(false);
+      if (pendingPassage.current === request) {
+        pendingPassage.current = null;
+        setPassageLoading(false);
+      }
     }
   }, []);
 
+  useEffect(() => () => {
+    pendingPassage.current?.abort();
+    pendingPassage.current = null;
+  }, []);
+
+  const config = attempt.phase === 'ready' ? null : attempt.config;
   const reference = useMemo(() => {
+    if (config && config.mode !== 'dictation') return config.reference;
     if (mode === 'dictation') {
       return dictationTranscript; // Populated after scoring for review.
     }
@@ -246,9 +256,11 @@ export default function TypingClient({
     }
 
     return practiceReference(passage?.text ?? '', passageLength, duration);
-  }, [mode, dictationTranscript, customText, passage, passageLength, duration]);
+  }, [config, mode, dictationTranscript, customText, passage, passageLength, duration]);
 
-  const localEnvelope = useMemo(() => reference && mode !== 'dictation' ? scoringEnvelope(reference) : undefined, [mode, reference]);
+  const envelope = useMemo(() => config ? config.envelope :
+    mode === 'dictation' ? dictation?.envelope : reference ? scoringEnvelope(reference) : undefined,
+    [config, dictation?.envelope, mode, reference]);
   const scoredReferenceWords = useMemo(() => countScoredWords(reference), [reference]);
   const referenceWords = useMemo(() => reference.trim() ? reference.trim().split(/\s+/).length : 0, [reference]);
 
@@ -265,34 +277,9 @@ export default function TypingClient({
     }
   }, [mode, passage, category, duration, changePassage]);
 
-  useEffect(() => {
-    // Switching mode or dictation resets the run and any pending input.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setCompositionDraft(null);
-    composing.current = false;
-    compositionCommit.current = null;
-    setTyped('');
-    setInputLimitReached(false);
-    setState('idle');
-    resetClock();
-
-    // Switching dictation must not keep the transcript fetched for the
-    // previous one — otherwise an earlier review leaks into this run.
-    setSubmissionRun(null);
-
-    if (mode === 'free') setShowFreeReference(true);
-
-    // Category changes are intentionally handled separately.
-  }, [mode, dictationId, customText, customBlind, resetClock]);
-
-  useEffect(() => {
-    // A duration change resets the run.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setTyped('');
-    setInputLimitReached(false);
-    setState('idle');
-    resetClock();
-  }, [activeDuration, resetClock]);
+  const finish = useCallback(() => {
+    dispatch({ type: 'finish', id: attempt.id, now: performance.now() });
+  }, [attempt.id]);
 
   useEffect(() => {
     if (state !== 'running' || !usesAnchoredAutoFinish(mode, reference.length)) {
@@ -355,47 +342,28 @@ export default function TypingClient({
     return () => observer.disconnect();
   }, [state, reference, centerCurrentLine]);
 
-  const startIfIdle = useCallback(() => {
-    if (state !== 'idle') return;
-
-    setState('running');
-    startClock();
-    if (mode === 'dictation' && dictation) {
-      setSubmissionRun({ ...dictation.practice, passageId: dictation.id });
+  const deadline = attempt.phase === 'running' ? attemptDeadline(attempt) : null;
+  const commitTyped = useCallback((next: string) => {
+    if (state === 'complete' || (mode === 'free' && pendingPassage.current)) return;
+    if (!acceptsInput({ mode, referenceLength: reference.length, dictationId: selectedDictationId })) return;
+    const now = performance.now();
+    if (deadline !== null && now >= deadline) {
+      dispatch({ type: 'finish', id: attempt.id, now });
+      return;
     }
-  }, [dictation, mode, startClock, state]);
 
-  const commitTyped = useCallback(
-    (next: string) => {
-      if (mode === 'free' && pendingPassage.current) return;
-      // Dictation types against a hidden reference — it only needs a
-      // selected dictation, not local text.
-      if (deadline !== null && performance.now() >= deadline) {
-        finish(deadline);
-        return;
-      }
-      if (!acceptsInput({ mode, referenceLength: reference.length, dictationId: selectedDictationId })) {
-        return;
-      }
-
-      const envelope = mode === 'dictation' ? dictation?.envelope : localEnvelope;
-      if (envelope && !fitsScoringEnvelope(next, envelope)) {
-        setInputLimitReached(true);
-        return;
-      }
-      setInputLimitReached(false);
-      // Clamp to the engine cap so align() never throws and a held key
-      // cannot produce an unscoreable payload.
-      const value = next.slice(
-        0,
-        typedCharCap(reference.length, MAX_ALIGN_CHARS)
-      );
-      startIfIdle();
-
-      setTyped(value);
-    },
-    [deadline, dictation?.envelope, finish, localEnvelope, mode, reference, selectedDictationId, startIfIdle]
-  );
+    if (envelope && !fitsScoringEnvelope(next, envelope)) {
+      setInputLimitReached(true);
+      return;
+    }
+    setInputLimitReached(false);
+    const value = next.slice(0, typedCharCap(reference.length, MAX_ALIGN_CHARS));
+    if (mode === 'dictation' && !dictation) return;
+    const settings: AttemptConfig = config ?? (mode === 'dictation' && dictation
+      ? { mode, passageId: dictation.id, ticket: dictation.practice, envelope }
+      : { mode: mode === 'custom' ? 'custom' : 'free', reference, duration: draftDuration, showReference: draftShowReference, envelope });
+    dispatch({ type: 'input', id: attempt.id, typed: value, config: settings, now });
+  }, [attempt.id, deadline, config, dictation, draftDuration, draftShowReference, envelope, mode, reference, selectedDictationId, state]);
 
   useEffect(() => {
     const visual = window.visualViewport;
@@ -450,22 +418,25 @@ export default function TypingClient({
 
   useEffect(() => () => cancelAnimationFrame(focusFrame.current), []);
 
-  const restart = useCallback(() => {
+  const resetAttempt = useCallback(() => {
     composing.current = false;
     compositionCommit.current = null;
     setCompositionDraft(null);
-    setTyped('');
     setInputLimitReached(false);
-    setState('idle');
-    resetClock();
-    setSubmissionRun(null);
-    if (mode === 'dictation') {
-      setDictation(null);
-      setDictationsState('loading');
-    } else {
-      restoreTypingFocus();
-    }
-  }, [mode, resetClock, restoreTypingFocus]);
+    dispatch({ type: 'reset', id: attempt.id });
+  }, [attempt.id]);
+
+  const clearTicket = useCallback(() => {
+    setDictation(null);
+    setDictationsState('loading');
+    setCatalogRequest(value => value + 1);
+  }, []);
+
+  const restart = useCallback(() => {
+    resetAttempt();
+    if (mode === 'dictation') clearTicket();
+    else restoreTypingFocus();
+  }, [mode, resetAttempt, clearTicket, restoreTypingFocus]);
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
@@ -513,7 +484,7 @@ export default function TypingClient({
   const elapsedSec = Math.floor(elapsedMs / 1000);
   const needsAlignment = showReference || state === 'complete';
   const { alignment, pending: alignmentPending, error: alignmentError, retry: retryAlignment } =
-    useTypingAlignment(reference, typed, needsAlignment, state === 'complete');
+    useTypingAlignment(reference, typed, needsAlignment, state === 'complete', attempt.id);
 
   useEffect(() => {
     if (state !== 'complete') return;
@@ -563,13 +534,10 @@ export default function TypingClient({
       if (mode === 'custom') setCustomBlind(blind);
       else if (mode === 'free') setShowFreeReference(!blind);
       setBlindConfirm(null);
-      setTyped('');
-      setInputLimitReached(false);
-      setState('idle');
-      resetClock();
+      resetAttempt();
       restoreTypingFocus();
     },
-    [mode, resetClock, restoreTypingFocus]
+    [mode, resetAttempt, restoreTypingFocus]
   );
 
   const applyCustom = () => {
@@ -578,15 +546,16 @@ export default function TypingClient({
 
     if (!confirmDiscard()) return;
     setCustomBlind(draftBlind);
-    restart();
+    if (mode === 'custom') resetAttempt();
+    else switchMode('custom');
     setCustomText(check.text);
     setCustomInput('');
     setShowCustomDialog(false);
-    setMode('custom');
     restoreTypingFocus();
   };
 
-  const hasUnfinishedWork = Boolean((typed || compositionDraft) && (state === 'running' || (mode === 'dictation' && !dictationScore.result)));
+  const hasUnfinishedWork = Boolean(compositionDraft !== null && compositionDraft !== typed) ||
+    Boolean(typed && (state === 'running' || (mode === 'dictation' && !dictationScore.result)));
   const confirmDiscard = useCallback(() => !hasUnfinishedWork ||
     window.confirm('Discard this unfinished practice? Your typed work will be lost.'), [hasUnfinishedWork]);
   usePracticeDepartureGuard(hasUnfinishedWork, confirmDiscard);
@@ -622,14 +591,18 @@ export default function TypingClient({
 
   const wordsTyped = (text: string) => countScoredWords(text);
 
-
-  const switchMode = (nextMode: Mode) => {
-    if (mode === 'dictation' && nextMode !== 'dictation' && submissionRun) {
-      setDictation(null);
-      setDictationsState('loading');
+  function switchMode(nextMode: Mode) {
+    if (nextMode === mode) return;
+    if (mode === 'dictation' && attempt.phase !== 'ready') clearTicket();
+    if (mode === 'free' && pendingPassage.current) {
+      pendingPassage.current.abort();
+      pendingPassage.current = null;
+      setPassageLoading(false);
     }
-    setMode(nextMode);
-  };
+    resetAttempt();
+    if (nextMode === 'free') setShowFreeReference(true);
+    setDraftMode(nextMode);
+  }
 
   return (
     <div className="space-y-2 sm:space-y-4">
@@ -645,14 +618,13 @@ export default function TypingClient({
               }} />
               <ModeTab compact active={mode === 'dictation'} icon={Headphones} label="Dictation" locked={!canUseDictation}
                 onClick={() => {
-                  if (mode !== 'dictation' && !confirmDiscard()) return;
-                  if (canUseDictation) switchMode('dictation');
-                  else router.push('/login');
+                  if (isPublic) guestSignIn.navigate();
+                  else if (mode === 'dictation' || confirmDiscard()) switchMode('dictation');
                 }} />
               <ModeTab compact active={mode === 'custom'} icon={ClipboardPaste} label="Custom" locked={isPublic}
                 onClick={() => {
                   if (isPublic) {
-                    if (confirmDiscard()) router.push('/login');
+                    guestSignIn.navigate();
                     return;
                   }
                   if (!customText) openCustomEditor();
