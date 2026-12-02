@@ -22,6 +22,7 @@ export default async function AdminLayout({
   return (
     <AuthProvider
       key={current.id}
+      initialSessionId={current.session.session.id}
       renewSessionAt={current.session.session.updatedAt.getTime() + SESSION_RENEWAL_SECONDS * 1000}
       initialUser={{
         id: current.id,

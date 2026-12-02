@@ -14,6 +14,7 @@ import {
 import { usePracticeDeparture } from '@/components/typing/practice-departure';
 import { withBrowserSessionLock } from './browser-session-lock';
 import { signInFailure } from './auth-errors';
+import { sessionChangedMessage, sessionIntentHeader } from './session-intent';
 import { SESSION_RENEWAL_SECONDS } from './auth-config';
 
 export type AppUser = {
@@ -25,6 +26,7 @@ export type AppUser = {
 
 type AuthContextValue = {
   user: AppUser | null;
+  sessionId?: string;
   signIn: (email: string, password: string) => Promise<AppUser>;
   signOut: () => Promise<void>;
   signingOut: boolean;
@@ -60,6 +62,7 @@ export function notifySessionChanged(change: 'signed-in' | 'signed-out') {
 export function AuthProvider({
   children,
   initialUser,
+  initialSessionId,
   renewSessionAt,
 }: {
   children: ReactNode;
@@ -68,6 +71,7 @@ export function AuthProvider({
    * requires no session request.
    */
   initialUser: AppUser | null;
+  initialSessionId?: string;
   renewSessionAt?: number;
 }) {
   const [signingOut, setSigningOut] = useState(false);
@@ -79,6 +83,8 @@ export function AuthProvider({
   const departure = usePracticeDeparture();
   const checks = useRef<{ cancel: () => void; check: (manual: boolean) => void } | null>(null);
   const ownerId = initialUser?.id;
+  const [checkedSession, setCheckedSession] = useState<{ initial: string | undefined; id: string }>();
+  const sessionId = checkedSession && checkedSession.initial === initialSessionId ? checkedSession.id : initialSessionId;
 
   useEffect(() => {
     let eligibleAt = renewSessionAt ?? Infinity;
@@ -136,7 +142,9 @@ export function AuthProvider({
           }
           return;
         }
-        if (data?.user?.id !== ownerId || !data?.session?.updatedAt) throw new Error('Session unavailable');
+        if (data?.user?.id !== ownerId || typeof data?.session?.id !== 'string' ||
+            typeof data?.session?.updatedAt !== 'string') throw new Error('Session unavailable');
+        setCheckedSession({ initial: initialSessionId, id: data.session.id });
         ended = false;
         eligibleAt = Date.parse(data.session.updatedAt) + SESSION_RENEWAL_SECONDS * 1000;
         setSessionExpired(false);
@@ -182,7 +190,7 @@ export function AuthProvider({
       window.removeEventListener('pageshow', restore);
       window.removeEventListener('storage', onStorage);
     };
-  }, [departure, ownerId, renewSessionAt]);
+  }, [departure, initialSessionId, ownerId, renewSessionAt]);
 
   const recheckSession = useCallback(() => checks.current?.check(true), []);
 
@@ -236,22 +244,24 @@ export function AuthProvider({
    * the user straight back to their dashboard.
    */
   const signOut = useCallback(async () => {
-    if (logoutPending.current || departure?.confirmDeparture() === false) return;
+    if (!sessionId || logoutPending.current || departure?.confirmDeparture() === false) return;
     setLogoutError('');
     logoutPending.current = true;
     setSigningOut(true);
     checks.current?.cancel();
     let signedOut = false;
+    let stale = false;
     try {
       const response = await withBrowserSessionLock(() => fetch('/api/auth/sign-out', {
         method: 'POST',
         credentials: 'same-origin',
         cache: 'no-store',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', [sessionIntentHeader]: sessionId },
         body: JSON.stringify({}),
         signal: AbortSignal.timeout(30_000),
       }));
       signedOut = response.ok;
+      stale = response.status === 409;
     } catch {
       // An interrupted response does not confirm server-side revocation.
     }
@@ -262,18 +272,19 @@ export function AuthProvider({
       // look like "sign out does nothing".
       logoutPending.current = false;
       setSigningOut(false);
-      setLogoutError('Sign-out could not be confirmed. Reload to check your session before trying again.');
+      setLogoutError(stale ? sessionChangedMessage : 'Sign-out could not be confirmed. Check your session before trying again.');
       return;
     }
 
     departure?.releaseDocument();
     notifySessionChanged('signed-out');
     window.location.replace('/login');
-  }, [departure]);
+  }, [departure, sessionId]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
       user: signingOut || sessionExpired ? null : initialUser,
+      sessionId,
       signIn,
       signOut,
       signingOut,
@@ -283,7 +294,7 @@ export function AuthProvider({
       sessionCheck,
       guestWorkspaceAvailable,
     }),
-    [initialUser, signIn, signOut, signingOut, logoutError, sessionExpired, recheckSession, sessionCheck, guestWorkspaceAvailable]
+    [initialUser, sessionId, signIn, signOut, signingOut, logoutError, sessionExpired, recheckSession, sessionCheck, guestWorkspaceAvailable]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -3,9 +3,11 @@
 import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { withBrowserSessionLock } from '@/lib/browser-session-lock';
-import { notifySessionChanged } from '@/lib/auth-provider';
+import { sessionIntentHeader } from '@/lib/session-intent';
+import { notifySessionChanged, useAuth } from '@/lib/auth-provider';
 
 export function ChangePassword() {
+  const { sessionId } = useAuth();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [outcome, setOutcome] = useState<'changed' | 'unknown' | null>(null);
@@ -13,7 +15,7 @@ export function ChangePassword() {
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (active.current) return;
+    if (!sessionId || active.current) return;
     const form = event.currentTarget;
     const data = new FormData(form);
     if (data.get('newPassword') !== data.get('confirmPassword')) {
@@ -27,7 +29,7 @@ export function ChangePassword() {
     try {
       const response = await withBrowserSessionLock(() => fetch('/api/student/password', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', [sessionIntentHeader]: sessionId },
         body: JSON.stringify({ currentPassword: data.get('currentPassword'), newPassword: data.get('newPassword') }),
         signal: AbortSignal.timeout(30_000),
       }));

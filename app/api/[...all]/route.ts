@@ -9,12 +9,16 @@ import { takeSharedQuota } from '@/lib/shared-rate-limit';
 import { signInSnapshot } from '@/lib/admitted-sign-in';
 import { newDeviceCookie, readDeviceCookie, serializeDeviceCookie, sessionDeviceCookie } from '@/lib/device-cookie';
 import { db } from '@/lib/db';
-import { auth } from '@/lib/auth';
+import { auth, type User } from '@/lib/auth';
 import { isPublicAuthPath } from '@/lib/auth-config';
 import { toNextJsHandler } from 'better-auth/next-js';
 import { POST as signOut } from '../logout/route';
 
 const handler = toNextJsHandler(auth.handler);
+
+function browserIdentity(user: Pick<User, 'id' | 'name' | 'email' | 'role' | 'banned'>) {
+  return { id: user.id, name: user.name, email: user.email, role: user.role, banned: user.banned };
+}
 
 async function handlePublicAuth(request: Request) {
   const { pathname } = new URL(request.url);
@@ -57,10 +61,13 @@ async function handlePublicAuth(request: Request) {
         }
         const ipKey = vercelIp ? key(vercelIp) : null;
         const failureKey = ipKey ? `login-fail-ip:${ipKey}` : null;
-        if (ipKey && failureKey && !await takeSharedQuota(`login-ip:${ipKey}`, 160, windowMs, { key: failureKey, limit: 24 })) {
-          return throttle();
-        }
-        if (!(await takeSharedQuota(`login:${key(email)}`, 20, windowMs))) {
+        const account = { key: `login:${key(email)}`, limit: 20 };
+        // An already throttled account should not spend the address's
+        // allowance. The atomic account charge below still handles races.
+        if (ipKey && failureKey && !await takeSharedQuota(`login-ip:${ipKey}`, 160, windowMs, [
+          { key: failureKey, limit: 24 }, account,
+        ])) return throttle();
+        if (!(await takeSharedQuota(account.key, account.limit, windowMs))) {
           return throttle();
         }
         const lookupStarted = performance.now();
@@ -103,7 +110,10 @@ async function handlePublicAuth(request: Request) {
           ['account', admissionStarted - lookupStarted],
           ['admission', completed - admissionStarted],
         ].map(([name, duration]) => `${name};dur=${Number(duration).toFixed(1)}`).concat(dbAcquisitionTiming(timing), dbRoundTripTiming(timing)).join(', '));
-        return new Response(result.body, { status: result.status, headers });
+        if (!result.ok) return new Response(result.body, { status: result.status, headers });
+        const { user: signedInUser } = await result.json();
+        headers.delete('content-length');
+        return Response.json({ user: browserIdentity(signedInUser) }, { status: result.status, headers });
       });
     }
   }
@@ -116,7 +126,13 @@ async function handlePublicAuth(request: Request) {
   }
   const headers = new Headers(result.headers);
   headers.set('Cache-Control', 'private, no-store');
-  return new Response(result.body, { status: result.status, headers });
+  if (!result.ok) return new Response(result.body, { status: result.status, headers });
+  const session = await result.json();
+  headers.delete('content-length');
+  return Response.json(session === null ? null : {
+    user: browserIdentity(session.user),
+    session: { id: session.session.id, updatedAt: session.session.updatedAt, expiresAt: session.session.expiresAt },
+  }, { status: result.status, headers });
 }
 
 async function publicAuth(request: Request) {

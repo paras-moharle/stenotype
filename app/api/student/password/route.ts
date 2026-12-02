@@ -5,6 +5,7 @@ import { requireStudent } from '@/lib/api-guard';
 import { db } from '@/lib/db';
 import { readJson, rejectCrossOriginMutation } from '@/lib/mutation-request';
 import { takeSharedQuota } from '@/lib/shared-rate-limit';
+import { sessionChangedMessage, sessionIntentHeader } from '@/lib/session-intent';
 import { lockStudentAccount } from '@/lib/student-account-lock';
 
 const passwordChange = z.object({
@@ -17,6 +18,10 @@ export async function POST(request: Request) {
   if (rejected) return rejected;
   const gate = await requireStudent();
   if (!gate.ok) return gate.response;
+  const expectedSession = request.headers.get(sessionIntentHeader);
+  if (expectedSession !== null && expectedSession !== gate.sessionId) {
+    return Response.json({ error: sessionChangedMessage }, { status: 409, headers: { 'Cache-Control': 'no-store' } });
+  }
   const body = await readJson(request, 4_096);
   if (!body.ok) return body.response;
   const parsed = passwordChange.safeParse(body.data);

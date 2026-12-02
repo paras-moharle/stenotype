@@ -1,10 +1,11 @@
-import { createAuthEndpoint } from 'better-auth/api';
+import { APIError, createAuthEndpoint } from 'better-auth/api';
 import { deleteSessionCookie } from 'better-auth/cookies';
 import { after } from 'next/server';
 import { signInSnapshot } from './admitted-sign-in';
 import { developmentOrigins, exactOrigin } from './auth-origins';
 import { betterAuth } from 'better-auth';
 import { deviceAuthAdapter } from './device-auth-adapter';
+import { sessionChangedMessage, sessionIntentHeader } from './session-intent';
 import { readDeviceCookie, sessionDeviceCookie } from './device-cookie';
 import { admin } from 'better-auth/plugins';
 import { db } from './db';
@@ -65,13 +66,24 @@ export const auth = betterAuth({
           const token = await ctx.getSignedCookie(ctx.context.authCookies.sessionToken.name, ctx.context.secret);
           if (token) {
             const device = readDeviceCookie(ctx.headers);
-            await db.$executeRaw`
-              DELETE FROM "session" s USING "user" u
-              WHERE s."token" = ${token} AND s."userId" = u."id"
-                AND (u."role" = 'admin' OR s."deviceDigest" = encode(
-                  sha256(convert_to('stenotype/device/v1:' || u."id" || ':' || ${device}::text, 'UTF8')), 'hex'
-                ))
+            const expected = ctx.headers.get(sessionIntentHeader);
+            const [outcome] = await db.$queryRaw<{ mismatch: boolean }[]>`
+              WITH current_session AS MATERIALIZED (
+                SELECT s.id
+                FROM "session" s JOIN "user" u ON u.id = s."userId"
+                WHERE s."token" = ${token}
+                  AND (u.role = 'admin' OR s."deviceDigest" = encode(
+                    sha256(convert_to('stenotype/device/v1:' || u.id || ':' || ${device}::text, 'UTF8')), 'hex'
+                  ))
+              ), revoked AS (
+                DELETE FROM "session"
+                WHERE "token" = ${token} AND id IN (
+                  SELECT id FROM current_session WHERE ${expected}::text IS NULL OR id = ${expected}
+                )
+              )
+              SELECT EXISTS (SELECT FROM current_session WHERE id <> ${expected}) AS mismatch
             `;
+            if (outcome?.mismatch) throw new APIError('CONFLICT', { message: sessionChangedMessage });
           }
           deleteSessionCookie(ctx);
           return ctx.json({ success: true });

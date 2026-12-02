@@ -68,6 +68,9 @@ test('sign-out clears the cookie and kills the session', { skip }, async () => {
   assert.equal(signIn.status, 200, `sign-in returned ${signIn.status}`);
   assert.match(signIn.headers.get('server-timing') ?? '', /pg_acquire;dur=[0-9.]+;desc="checkouts=[1-9][0-9]*/);
 
+  const signInBody = await signIn.json();
+  assert.deepEqual(Object.keys(signInBody), ['user'], 'the cookie is the only credential in the response');
+  assert.equal(signInBody.user.email, email);
   const cookie = cookieHeader(signIn.headers);
   assert.match(cookie, /better-auth\.session_token=/, 'no session cookie set');
 
@@ -92,7 +95,9 @@ test('sign-out clears the cookie and kills the session', { skip }, async () => {
   assert.equal(before.status, 200, 'get-session failed');
   const authenticated = await before.json();
   assert.ok(authenticated?.user, 'session should exist after sign-in');
-  assert.ok(!Object.hasOwn(authenticated.session, 'deviceDigest'), 'the device digest is server-only');
+  assert.deepEqual(Object.keys(authenticated.session).sort(), ['expiresAt', 'id', 'updatedAt']);
+  assert.ok(authenticated.session.id);
+  assert.match(before.headers.get('cache-control') ?? '', /private, no-store/);
 
   const database = process.env.STENO_INTEGRATION_DATABASE_URL;
   if (database && process.env.STENO_DISPOSABLE_DB === 'YES' &&
@@ -128,10 +133,10 @@ test('sign-out clears the cookie and kills the session', { skip }, async () => {
     }
   }
 
-  // 3. Sign out the same way the browser does (JSON body + header).
+  // 3. Sign out with the same session intent the browser sends.
   const signOut = await fetch(`${base}/api/auth/sign-out`, {
     method: 'POST',
-    headers: { ...jsonHeaders, cookie },
+    headers: { ...jsonHeaders, cookie, 'x-stenotype-session': authenticated.session.id },
     body: '{}',
   });
   assert.equal(
@@ -219,7 +224,7 @@ test('local admin policy, provisioning and idempotent dictation history', {
   assert.equal((await call('/api/auth/admin/list-users', { cookie: admin })).status, 404);
 
   const adminSession = await call('/api/auth/get-session', { cookie: admin });
-  const adminIdentity = (await adminSession.json()).user;
+  const { user: adminIdentity, session: adminSessionInfo } = await adminSession.json();
   assert.equal((await call(`/api/admin/users/${adminIdentity.id}/ban`, {
     method: 'POST', cookie: admin, body: { banned: true },
   })).status, 400);
@@ -243,6 +248,20 @@ test('local admin policy, provisioning and idempotent dictation history', {
   const beforeLogin = await call('/api/admin/students?q=' + encodeURIComponent(email), { cookie: admin });
   assert.equal((await beforeLogin.json()).students[0].lastLogin, null, 'device changes do not count as sign-ins');
   const studentCookie = await signIn(email, password);
+  // A tab can wait for the browser-wide lock while another account signs
+  // in. The newer cookie must survive intents submitted from the old tab.
+  const staleSessionHeaders = { 'x-stenotype-session': adminSessionInfo.id };
+  const staleLogout = await call('/api/auth/sign-out', { method: 'POST', cookie: studentCookie, headers: staleSessionHeaders, body: {} });
+  assert.equal(staleLogout.status, 409);
+  assert.equal(staleLogout.headers.getSetCookie().length, 0);
+  const stalePassword = await call('/api/student/password', {
+    method: 'POST', cookie: studentCookie, headers: staleSessionHeaders,
+    body: { currentPassword: password, newPassword: 'must-not-change-password' },
+  });
+  assert.equal(stalePassword.status, 409);
+  assert.equal(stalePassword.headers.getSetCookie().length, 0);
+  const stillCurrent = await (await call('/api/auth/get-session', { cookie: studentCookie })).json();
+  assert.equal(stillCurrent.user.id, student.user.id);
   assert.equal((await call('/api/admin/students', { cookie: studentCookie })).status, 403);
   assert.equal((await call('/student/dashboard', { cookie: studentCookie })).status, 200);
 
@@ -721,7 +740,7 @@ test('a queued device policy change rolls back after the administrator session i
       for (let attempt = 0; attempt < 60 && !waiting; attempt++) {
         await fixture.query('SELECT pg_stat_clear_snapshot()');
         const result = await fixture.query(`SELECT EXISTS (
-          SELECT FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND query LIKE '%FOR UPDATE%'
+          SELECT FROM pg_stat_activity WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))
         ) AS waiting`, [fixture.processID]);
         waiting = result.rows[0].waiting;
         if (!waiting) await delay(25);
