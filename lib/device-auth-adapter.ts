@@ -4,8 +4,19 @@ import { db } from './db';
 import { getStorageCapacity } from './db-capacity';
 import { lockStudentAccount } from './student-account-lock';
 import { measureSignInPhase, signInSnapshot } from './admitted-sign-in';
-import { deviceDigest, sessionDeviceCookie } from './device-cookie';
+import { deviceDigest, sessionReadContext, type PageProfileRead } from './device-cookie';
 import { deviceLabels } from './device-labels';
+
+async function readSessionAndProfile(token: string, read: PageProfileRead) {
+  const row = await db.session.findUnique({
+    where: { token },
+    include: { user: { include: { studentProfile: { select: { id: true, status: true } } } } },
+  });
+  if (!row) return null;
+  const { studentProfile, ...user } = row.user;
+  read.profile = studentProfile;
+  return { ...row, user };
+}
 
 export const deviceAuthAdapter: ReturnType<typeof prismaAdapter> = options => {
   const config = { provider: 'postgresql' } as const;
@@ -92,6 +103,16 @@ export const deviceAuthAdapter: ReturnType<typeof prismaAdapter> = options => {
       return entered.session;
     },
     async findOne<T>(input: Parameters<typeof adapter.findOne>[0]): Promise<T | null> {
+      const request = sessionReadContext.getStore();
+      const where = input.where[0];
+      // Only the canonical signed-token lookup in a page render needs
+      // the profile. Better Auth still owns cookie, expiry and renewal
+      // policy. Its other adapter queries follow the usual path.
+      const token = request?.pageProfile && input.model === 'session' && input.join?.user &&
+        !input.select && input.where.length === 1 && where?.field === 'token' &&
+        (!where.operator || where.operator === 'eq') && where.mode !== 'insensitive' &&
+        typeof where.value === 'string'
+        ? where.value : null;
       const admission = signInSnapshot.getStore();
       const isCredentialLookup = admission && input.model === 'user' && input.join?.account &&
         input.where.length === 1 && input.where[0].field === 'email' &&
@@ -100,7 +121,9 @@ export const deviceAuthAdapter: ReturnType<typeof prismaAdapter> = options => {
         id?: string; email?: string; updatedAt?: Date; role?: string;
         userId?: string; deviceDigest?: string | null; user?: { role?: string };
       }>(input);
-      const row = await (isCredentialLookup ? measureSignInPhase('credential_lookup', load) : load());
+      const row = token && request?.pageProfile
+        ? await readSessionAndProfile(token, request.pageProfile) as Awaited<ReturnType<typeof load>>
+        : await (isCredentialLookup ? measureSignInPhase('credential_lookup', load) : load());
       // Capture the exact account row used by Better Auth for credential
       // verification. Enrollment still requires a successful session create
       // and rechecks the account revision under its database lock.
@@ -112,8 +135,9 @@ export const deviceAuthAdapter: ReturnType<typeof prismaAdapter> = options => {
       // All public session reads use the joined user and request-scoped
       // device cookie. Return null before Better Auth can renew a mismatch.
       if (row.user?.role === 'admin') return row.deviceDigest == null ? row : null;
-      const token = sessionDeviceCookie.getStore();
-      return row.user?.role === 'student' && row.userId && token && row.deviceDigest === deviceDigest(row.userId, token) ? row : null;
+      const deviceToken = request?.deviceToken;
+      return row.user?.role === 'student' && row.userId && deviceToken &&
+        row.deviceDigest === deviceDigest(row.userId, deviceToken) ? row : null;
     },
   };
 };

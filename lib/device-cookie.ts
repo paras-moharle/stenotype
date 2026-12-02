@@ -1,12 +1,14 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import type { StudentProfile } from '@/generated/prisma/client';
 import { exactOrigin } from './auth-origins';
 
 const lifetime = 365 * 24 * 60 * 60;
 const secure = () => process.env.VERCEL === '1' || Boolean(exactOrigin(process.env.BETTER_AUTH_URL)?.startsWith('https://'));
 const name = () => secure() ? '__Host-stenotype.device' : 'stenotype.device';
 
-export const sessionDeviceCookie = new AsyncLocalStorage<string | null>();
+export type PageProfileRead = { profile?: Pick<StudentProfile, 'id' | 'status'> | null };
+export const sessionReadContext = new AsyncLocalStorage<{ deviceToken: string | null; pageProfile?: PageProfileRead }>();
 
 export function readDeviceCookie(headers: Headers) {
   const prefix = name() + '=';

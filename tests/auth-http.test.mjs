@@ -130,6 +130,20 @@ test('sign-out clears the cookie and kills the session', { skip }, async () => {
       ['localhost', '127.0.0.1'].includes(new URL(base).hostname)) {
     const pool = new pg.Pool({ connectionString: database });
     try {
+      const profile = await pool.query('SELECT status FROM "StudentProfile" WHERE "userId" = $1', [authenticated.user.id]);
+      assert.equal(profile.rows[0]?.status, 'ACTIVE');
+      try {
+        await pool.query(`UPDATE "StudentProfile" SET status = 'INACTIVE' WHERE "userId" = $1`, [authenticated.user.id]);
+        for (const path of ['/', '/student/dashboard']) {
+          const deniedPage = await fetch(base + path, { headers: { cookie }, redirect: 'manual' });
+          assert.equal(deniedPage.status, 307, path);
+          assert.equal(new URL(deniedPage.headers.get('location'), base).pathname, '/login');
+        }
+        assert.equal((await fetch(base + '/api/dictations?id=unused', { headers: { cookie } })).status, 403);
+      } finally {
+        await pool.query('UPDATE "StudentProfile" SET status = $2 WHERE "userId" = $1', [authenticated.user.id, profile.rows[0].status]);
+      }
+
       for (const hours of [4, 12, 24]) {
         const aged = await pool.query(`
           UPDATE "session" SET "updatedAt" = now() - ($2 * interval '1 hour'), "expiresAt" = now() + interval '7 days' - ($2 * interval '1 hour')

@@ -10,7 +10,7 @@ export async function resolvePublicAccess(studentDestination = '/student/dashboa
   const user = await getCurrentUser();
   if (!user) return 'guest';
   if (!user.banned && user.role === 'admin') redirect('/admin');
-  if (!user.banned && user.role === 'student' && (await getStudentPageProfile(user.id))?.status === 'ACTIVE') {
+  if (!user.banned && user.role === 'student' && (await getStudentPageProfile(user))?.status === 'ACTIVE') {
     redirect(studentDestination);
   }
   return 'denied';

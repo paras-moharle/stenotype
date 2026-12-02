@@ -7,7 +7,7 @@ import { developmentOrigins, exactOrigin } from './auth-origins';
 import { betterAuth } from 'better-auth';
 import { deviceAuthAdapter } from './device-auth-adapter';
 import { sessionChangedMessage, sessionIntentHeader } from './session-intent';
-import { readDeviceCookie, sessionDeviceCookie } from './device-cookie';
+import { readDeviceCookie, sessionReadContext, type PageProfileRead } from './device-cookie';
 import { admin } from 'better-auth/plugins';
 import { db } from './db';
 import { getStorageCapacity } from './db-capacity';
@@ -130,8 +130,8 @@ export const auth = betterAuth({
   },
 });
 
-export function readSession(headers: Headers) {
-  return sessionDeviceCookie.run(readDeviceCookie(headers), () => auth.api.getSession({
+export function readSession(headers: Headers, pageProfile?: PageProfileRead) {
+  return sessionReadContext.run({ deviceToken: readDeviceCookie(headers), pageProfile }, () => auth.api.getSession({
     headers,
     query: { disableRefresh: true },
   }));

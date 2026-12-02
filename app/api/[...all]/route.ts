@@ -6,7 +6,7 @@ import { isIP } from 'node:net';
 import { readJson, rejectCrossOriginMutation } from '@/lib/mutation-request';
 import { admitSignIn, signInQuotaKeys, signInWindowSeconds } from '@/lib/sign-in-quota';
 import { signInSnapshot, type SignInAdmission } from '@/lib/admitted-sign-in';
-import { newDeviceCookie, readDeviceCookie, serializeDeviceCookie, sessionDeviceCookie } from '@/lib/device-cookie';
+import { newDeviceCookie, readDeviceCookie, serializeDeviceCookie, sessionReadContext } from '@/lib/device-cookie';
 import { db } from '@/lib/db';
 import { auth, type User } from '@/lib/auth';
 import { isPublicAuthPath } from '@/lib/auth-config';
@@ -109,7 +109,7 @@ async function handlePublicAuth(request: Request) {
     }
   }
   if (request.method !== 'GET') return handler.POST(request);
-  const result = await sessionDeviceCookie.run(readDeviceCookie(request.headers), () => handler.GET(request));
+  const result = await sessionReadContext.run({ deviceToken: readDeviceCookie(request.headers) }, () => handler.GET(request));
   if (result.status >= 500) {
     // Better Auth can respond with its own 500 instead of throwing. A
     // failed lookup is temporary unavailability, never an ended session.
