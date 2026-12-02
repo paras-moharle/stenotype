@@ -16,7 +16,7 @@ Baseline `5f5d620`. Prior evidence is in [implementation notes](IMPLEMENTATION_T
 | DEP-01 | Two minimatch advisories affected the pinned override | Fixed and verified | `5dc064e` |
 | SEC-01 | Proxy header provenance, cache isolation and HTTPS cookies in the hosted topology | Requires hosted testing | [Security verification](SECURITY_VERIFICATION.md) |
 | NAV-01 | Catalog debounce could supersede intentional departure | Fixed and verified | `e9eeb4b` |
-| NAV-02 | Browser history traversal may be noncancelable | Requires manual decision | [Navigation limitations](REGRESSION_TEST_REPORT.md) |
+| NAV-02 | Browser history traversal may be noncancelable | Confirmed | [Navigation limitations](REGRESSION_TEST_REPORT.md) |
 | ADMIN-01 | Ambiguous deletion left result dialog stuck | Fixed and verified | `e9eeb4b` |
 | ADMIN-02 | Results filter controls did not restore on Back | Fixed and verified | `e9eeb4b` |
 | PERF-01 | Outer admin fallback kept the destination hidden | Fixed and verified | `ba2e2a9` |
@@ -39,8 +39,22 @@ See [implementation report](IMPLEMENTATION_REPORT.md) for corrections, reproduct
 | PA-02 | Fixed and verified | UI logout and password change reject a stale session intent without clearing the newer session. |
 | PA-03 | Fixed and verified | Already-capped account leaves the remaining shared address allowance available. |
 | PA-04 | Fixed and verified | Queued attribution regression and 4,020-request workload passed. |
-| PA-05 | Requires manual decision | Two 100-student batches share the 160 allowance. An admission model for 200 in one window and failure isolation requires a policy decision. |
+| PA-05 | Fixed and verified | Two 100-student batches and 40 ordinary errors in one window succeeded locally. Verify trusted addresses and realistic limited load on Preview. |
 | UI-02 | Requires hosted testing | Three local engines passed focused workflows. Real Safari/mobile devices, playback and assistive technology remain. |
-| NAV-02 | Requires manual decision | Noncancelable history and forced close still lose the draft. Adopt bounded authenticated recovery only after the retention decision. |
-| CSP-01 | Requires hosted testing | Strict inline-script denial broke hydration in all three local engines. Current CSP is report-only. |
+| NAV-02 | Confirmed | Keep in-memory protection for this release. Noncancelable history and abrupt termination can still lose a draft. Future opt-in recovery is designed in the regression report. |
+| CSP-01 | Requires hosted testing | Focused non-script enforcement is implemented. Script and resource restrictions remain report-only. |
 | RELEASE-01 | Requires hosted testing | Local restricted-role setup passed. Preview isolation, restricted provider role, old-writer fence, rollback and hosted latency remain gates. |
+
+
+## Final hardening and performance gates
+
+| ID | Status | Evidence or remaining gate |
+| --- | --- | --- |
+| FINAL-01 | Fixed and verified | Atomic shared admission reserves account, account-address and address quotas before credential work. See the classroom verification. |
+| FINAL-02 | Fixed and verified | Counter cleanup claims one bounded indexed batch per traffic minute. Verify production backlog monitoring on Preview. |
+| FINAL-03 | Fixed and verified | Joined session reads and single-query dashboards shorten hot paths. Cold transport and hosted tail latency remain separate gates. |
+| FINAL-04 | Fixed and verified | Guarded development uses direct TLS with full validation on the pinned endpoint and retains existing pool slots through ordinary pauses. |
+| FINAL-05 | Requires hosted testing | Measure student navigation, protected HTML/RSC and ISR under the actual Preview CDN and app/database topology. |
+| FINAL-06 | Fixed and verified | Firefox cached guest Home even after valid login. Browser revalidation fixes standalone return routing. Verify actual hosted headers in Preview. |
+| FINAL-07 | Fixed and verified | The joined profile projection removes one serial student page read. Independent student API/transaction guards remain. See browser click-to-usable measurements. |
+| FINAL-08 | Fixed and verified | Full suites, three focused browser engines, 30-minute mixed soak and final 100-client follow-up passed locally. Hosted and physical-device checks remain. |

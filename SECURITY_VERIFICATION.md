@@ -1,6 +1,6 @@
 # Stabilization security verification
 
-## Sign-in budgets and browser identity
+## Sign-in budgets at the stabilization baseline and browser identity
 
 The direct Vercel path uses the platform client-address header. The public
 route applies a shared allowance of 160 requests per address per five
@@ -112,3 +112,68 @@ default shared claim is daily. Sustained creation of more distinct buckets
 than the cleanup rate can grow the backlog. Track expired-row count and
 oldest expiry on the isolated Preview and size a bounded maintenance cadence
 before assuming the default suits an institutional rollout.
+
+
+## Final classroom admission policy
+
+Vercel admission debits the normalized account (20), account plus address
+(4) and address (320) in a five-minute window. Each verification consumes
+its allowance before the password check. The PostgreSQL transaction makes
+all three updates or rolls all three back. Keys are acquired in a stable order
+and are HMAC digests. A capped pair cannot consume a classmate’s address
+allowance. Known accounts with wrong passwords and unknown accounts both
+receive the same 401 body and run Better Auth’s password-work path. A browser
+cookie never increases an allowance or bypasses verification.
+
+The address-wide 24-completed-failures switch is retired. It allowed a noisy
+individual to stop every classmate and lagged concurrent bad guesses. The
+process/address backstop is 240 requests per ten seconds. Each runtime admits
+at most 128 simultaneous sign-in requests to the quota and credential path.
+Shared limits apply across runtimes. Local platforms without a trusted
+address use the shared account quota and process-local backstop. Vercel mode
+requires a single valid platform address. Quota rejections send a conservative
+five-minute Retry-After and transient process saturation sends one second.
+Cookie setup returns 428 before allocating a registry row or doing SQL work.
+
+An isolated two-process workload admitted 100 simultaneous valid credentials
+on one worker, 40 legitimate wrong-password responses and the next 100 valid
+credentials from the same address in one five-minute window. A contested
+account/address pair admitted four requests and rejected eight. A classmate
+could still sign in. An additional 50-account spray remained in the aggregate
+address budget and a user corrected their password afterward. The integration
+suite verified address and account exhaustion roll back other quota debits.
+
+A source rotating both account identifiers and addresses still spreads its
+work. Each source can exhaust its own shared allowance, and a classroom can
+reach the process burst or aggregate ceiling during sustained abuse. The
+absolute concurrent bound is per runtime. The measured throughput is on
+loopback and supplies no hosted capacity promise. Verify trusted address
+provenance and measure a limited classroom cohort on protected Preview.
+
+## Final browser header policy
+
+The enforcement policy blocks plugin objects, frames loaded by the app,
+third-party form submissions and third-party document bases. It retains
+same-origin embedding protection. Geolocation, camera, microphone, payment
+and USB are declined through Permissions-Policy where the browser implements
+those directives. Clipboard use stays available for practice. YouTube links
+open an external page. Script and resource restrictions remain in the
+report-only header, with no default-src fallback in enforcement. A script
+injection would still rely on the application’s escaping and other safeguards.
+Enforcement of a strict script policy remains a separate change with a static
+build and hydration compatibility gate.
+
+
+## Standalone browser cache regression
+
+Firefox reused guest Home after login with zero network transfer.
+An HTTP client using the very same signed session received the student
+redirect. The standalone Next response previously forwarded its long
+stale-while-revalidate lifetime to the browser. Next regenerates the
+App Router Vary header, so the attempted cookie variation was
+discarded. The verified correction requires browser revalidation of
+Home, About and the Typing redirect on standalone servers. The build
+manifest still records Home at 60-second ISR and the other routes as
+static. Keep Vercel’s ISR response processing and verify its actual
+headers and isolation on Preview.
+[Vercel browser cache header behavior](https://vercel.com/docs/caching/cache-control-headers)

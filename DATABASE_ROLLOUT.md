@@ -145,3 +145,114 @@ recovery database with the same 11 ledger entries, 10,004 results and an
 exact match for the new result's transcript digest, reference and scoring
 version. This rehearses a forward restore of a current snapshot. Provider
 point-in-time restore and writer fencing require the isolated hosted rehearsal.
+
+### Preview command sequence after authorization
+
+Use a separate protected Vercel project with no production variables or
+domains and a disposable Neon database created from synthetic data.
+Confirm the Preview database host and database name against the new Neon
+dashboard, the migration owner and restricted runtime role identities,
+the isolated Preview hostname and its exact HTTPS Better Auth URL. Set
+the reviewed Preview-only runtime DSN and a distinct auth secret through
+the Vercel project’s secret controls. Keep development trusted origins
+unset. Set the project’s install command to `pnpm install --frozen-lockfile`
+and build command to `pnpm build`. Confirm Neon AWS US East and Vercel
+`iad1` in the provider settings.
+
+With an operator-provided migration DSN already in the environment, run
+only after validating its host and name against the isolated project.
+Disable shell tracing and pass the credential as an environment variable.
+
+```bash
+set +x
+cd /home/paras/Downloads/stenotype-fixes
+DATABASE_URL="$PREVIEW_MIGRATION_DATABASE_URL" pnpm exec prisma migrate status
+DATABASE_URL="$PREVIEW_MIGRATION_DATABASE_URL" pnpm exec prisma migrate deploy
+DATABASE_URL="$PREVIEW_MIGRATION_DATABASE_URL" pnpm db:check-sync
+```
+
+The first status may report pending changes on a new database. Before
+deployment, rerun status and verify the 11 applied checksums, roles and
+runtime grants described above. Seed only new synthetic test accounts
+with the restricted connection. Verify the runtime role cannot create
+schema objects, access the migration ledger, or update immutable
+references. Record a sanitized recovery checkpoint.
+
+Use a tracked-source release archive after recording the reviewed full
+commit and approved Preview project ID. It excludes .env files and
+keeps the permanent checkout untouched. Prepare the stage with an
+approved operator. The deploy and alias lines require separate approval.
+
+```bash
+set -euo pipefail
+set +x
+umask 077
+cd /home/paras/Downloads/stenotype-fixes
+test -z "$(git status --porcelain)"
+test "$(git branch --show-current)" = fix/workspace-boundaries
+revision="$(git rev-parse HEAD)"
+test "$revision" = "$APPROVED_PREVIEW_SHA"
+release_dir="$(mktemp -d /tmp/stenotype-preview.XXXXXX)"
+git archive "$revision" | tar -x -C "$release_dir"
+test -z "$(find "$release_dir" -maxdepth 1 -type f -name '.env*' ! -name '.env.example' -print)"
+vercel --cwd "$release_dir" link --scope "$PREVIEW_SCOPE" --project "$PREVIEW_PROJECT" --yes
+node -e 'const p=require(process.argv[1]); if(p.projectId!==process.argv[2])process.exit(1)' \
+  "$release_dir/.vercel/project.json" "$APPROVED_PREVIEW_PROJECT_ID"
+vercel --cwd "$release_dir" env ls preview --scope "$PREVIEW_SCOPE"
+deployment_url="$(vercel --cwd "$release_dir" deploy --target=preview \
+  --regions iad1 --scope "$PREVIEW_SCOPE" --meta "stenotypeRevision=$revision")"
+vercel inspect "$deployment_url" --scope "$PREVIEW_SCOPE" --wait
+vercel alias set "$deployment_url" "$APPROVED_PREVIEW_HOST" --scope "$PREVIEW_SCOPE"
+```
+
+Use the dedicated Preview hostname for browser tests. Verify its alias
+was preassigned exclusively to the test project and access protection
+covers it. Associate the exact deployment ID and revision metadata with
+each `X-Vercel-Id`, Study `X-Request-Id` and any available application
+revision header. Tracked-source archives may omit Git-derived platform
+variables, so correlate the deployment ID and recorded revision explicitly.
+The authorization for isolated Preview does not authorize hostname changes
+outside the Preview project or load on any production resource.
+
+Use a fresh profile and a profile that has already cached guest Home.
+Check cookie-free ISR HIT/STALE behavior across the 60-second interval,
+zero guest auth requests, session-sensitive root/About/Typing redirects,
+private HTML/RSC isolation, concurrent tab account changes, actual
+HTTPS cookies and a revocation after session issuance. Confirm the
+platform overwrites forged address headers on protected Preview before
+testing a staged classroom batch. Confirm with browser waterfalls from
+the student network and paired cold/warm runtime traces before increasing
+traffic. Investigate any navigation freeze, response over 14 seconds, or
+wrong workspace. Collect only bounded timing, status, cache and trace
+metadata. Use a deployment-specific window such as the command below and
+sanitize request details before sharing.
+
+```bash
+vercel logs --deployment "$deployment_url" --scope "$PREVIEW_SCOPE" \
+  --environment preview --since 15m --limit 50
+```
+
+[Vercel Preview deploy CLI](https://vercel.com/docs/cli/deploy) ·
+[Vercel function regions](https://vercel.com/docs/functions/configuring-functions/region) ·
+[Vercel log filters](https://vercel.com/docs/cli/logs)
+
+### Production cutover rehearsal
+
+1. Fence every old writer, including older deployment aliases, jobs and
+   runtime credentials. Confirm the old deployment cannot write from its
+   unique hostname.
+2. Capture and restore-test a backup with migration ledger, account/result
+   totals, constraints and writer position. Pause accepted writes while
+   preparing the migration boundary.
+3. Apply additive migrations using the migration owner. Verify checksums,
+   constraints and grants. Start the device-aware application with the
+   restricted runtime role. Establish that unbound legacy sessions are
+   denied and device-aware logins are issued usable sessions.
+4. Compare existing synthetic accounts and referenced results across
+   the cutover and confirm role routing, concurrent admission and audit logs.
+   Reopen writes only after the retired writer cannot reach the database.
+5. Rehearse failure after writes resume. Keep the latest accepted writes
+   authoritative. Validate a current backup or reconcile a verified change
+   delta into a new recovery target. Resume on a device-aware build or a
+   forward repair with equivalent authorization. A frontend-only rollback
+   would reintroduce incompatible session and write semantics.

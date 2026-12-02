@@ -76,3 +76,51 @@ See [the post-audit checklist](STABILIZATION_TODO.md).
 Code commits are `fe8a028` for session, quota and data minimization and
 `56450c5` for query timing attribution. The final independent results and
 Preview handoff are recorded in the existing six reports.
+
+
+## Final hardening changes
+
+- **FINAL-01.** Reserve sign-in quotas atomically before password work. The
+  old aggregate failure switch could deny unrelated students. Test two
+  consecutive batches of 100 with intervening password mistakes and
+  confirm atomic rollback on account and address rejection.
+- **FINAL-02.** Retain daily retention for sessions, receipts and audit logs.
+  Prune up to 500 expired counters on a separate shared one-minute claim.
+  Preserve active counters and skip locked rows. No index or migration is
+  needed.
+- **FINAL-03.** Better Auth and Prisma perform relation reads in one SQL
+  statement. Each dashboard reads its data in one bounded query. The
+  sign-in adapter uses the credential lookup’s own account snapshot, reads
+  device policy and registry state after the account lock, and keeps
+  session creation and registration in the same transaction.
+- **FINAL-04.** Pinned development requests reuse existing pool slots
+  for up to 60 seconds between queries and use verified direct TLS. The
+  production pool retains five slots and the original idle policy.
+- **CSP-01.** Apply compatible non-script CSP enforcement and
+  Permissions-Policy. Preserve the script-related report-only policy.
+- **NAV-02.** Keep in-memory draft protection for the current release.
+  The opt-in recovery design remains future work.
+
+- **FINAL-06.** Firefox could reuse a cached standalone guest document
+  after sign-in. Require browser revalidation for the three public
+  entry routes in standalone mode, preserve Next’s prerender config, and
+  test the navigation without a reload.
+- **FINAL-07.** The authoritative page session query also selects the
+  minimal student profile projection. Request-local data serves the
+  layout and page, while unexpected adapter lookup shapes keep the
+  original profile read. A live session for an inactive profile still
+  receives the denied redirect and student APIs still deny access.
+
+
+**Ready for an isolated Preview. Production remains AMBER.**
+Local student and admin critical paths perform fewer database round
+trips and the standalone cache regression has been corrected.
+Actual cold Preview invocation, trusted address provenance, private
+cache isolation, the original hosted stalls and provider writer
+retirement remain release gates. The precise Preview commands are
+in the database rollout report. No migrations were added.
+
+Implementation commits are `0272633` for authentication and query
+paths, `8960281` for bounded cleanup, `fd1c22d` for compatible
+browser policy, `03ae975` for standalone document revalidation,
+and `622db96` for the final student read path.

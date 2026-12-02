@@ -112,9 +112,9 @@ draft in the open document. A process death or mobile memory eviction
 cannot be depended on to run an unload callback.
 
 Keep the current guards. Do not add plain localStorage or sessionStorage
-recovery for protected input on shared computers. The safe follow-up
-requires a product choice about retaining typed work beyond the tab
-lifetime. If approved, prototype a bounded, server-authorized checkpoint
+recovery for protected input on shared computers. The current release keeps drafts in memory and accepts that
+unsaved text can be lost if the browser cannot ask first. A future opt-in
+enhancement could prototype a bounded, server-authorized checkpoint
 encrypted at rest, bound to the account, exact session and editor nonce.
 Persist typed text only, using an inactivity debounce and a periodic
 checkpoint. Exclude restricted reference text, assessment tickets and
@@ -125,3 +125,46 @@ Test overwrites, browser process death, offline and out-of-order writes,
 same-browser account switching, revocation, expiration and deletion
 before enabling the feature. Abrupt offline termination may lose
 keystrokes after the last acknowledged checkpoint.
+
+
+## Final focused gate
+
+The offline run passed 207 of 229 cases and gated 22. Dedicated runs passed
+all six PostgreSQL cases, four authenticated HTTP cases, eleven extended
+Chromium cases (including four smoke cases), and one restricted capacity
+case. TypeScript, ESLint, production build, migration status and schema drift
+checks passed. The dashboard legacy test now exercises the production query
+against the pre-migration fixture and confirms a different profile sees no
+results. Home prerenders with 60-second ISR. About and the legacy Typing
+redirect remain static. Physical devices and real Safari were outside this gate.
+
+The protected input stays in the live page only. Cancelable departure keeps
+the exact text and attempt state. Session expiry and temporary unavailability
+retain the draft in the current document. Confirmation explicitly discards it.
+Cross-account session changes can preserve a copy in the previous guarded
+document without making it available to the new account or submitting it.
+Forced tab closure, process failure and noncancelable history can lose it.
+The preceding recovery design is a future opt-in untimed-practice feature.
+
+
+The final focused header and workspace runs passed in Chromium 158,
+Firefox 159 and WebKit 27.2 at 390 × 844. They exercised guest
+hydration without a session request, an actual CSP frame block, the
+Permissions-Policy header, first character capture, exact draft text
+after a cancelled departure, explicit discard and role redirects.
+The Firefox cache regression used the same browser profile before and
+after sign-in and returned to Student Dashboard without reload.
+The headless engine results leave physical devices, real Safari and
+assistive technology to separate verification.
+
+Tests on the final student projection explicitly changed a synthetic
+profile to inactive while its session remained present. Both public
+entry and the private page denied access, as did the student API.
+The 4-, 12- and 24-hour session renewal checks, locked-session
+revocation, ownership, device limits, signed tickets and saved-result
+behavior passed through the existing dedicated suites. The canonical
+production build and all three prerender manifest checks passed.
+The restricted runtime cannot create schema objects, read the
+migration ledger or update immutable references. All 11 migrations
+were current and Prisma reported no drift. Dependency audit found
+zero advisories.
