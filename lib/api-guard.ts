@@ -47,6 +47,11 @@ export function findStudentProfile(userId: string) {
   });
 }
 
+export function studentProfileAccessError(status: string | undefined) {
+  if (status === undefined) return Response.json({ error: 'Student profile not found' }, { status: 404 });
+  return Response.json({ error: 'This student account is not active.' }, { status: 403 });
+}
+
 export type StudentGate =
   | { ok: true; userId: string; profileId: string; sessionId: string }
   | { ok: false; response: Response };
@@ -66,25 +71,9 @@ export async function requireStudent(timing?: { sessionMs: number; profileMs: nu
   const profile = await findStudentProfile(gate.userId);
 
   if (timing) timing.profileMs = performance.now() - authorized;
-  if (!profile) {
-    return {
-      ok: false,
-      response: Response.json(
-        { error: 'Student profile not found' },
-        { status: 404 }
-      ),
-    };
-  }
-
+  if (!profile) return { ok: false, response: studentProfileAccessError(undefined) };
   if (profile.status !== 'ACTIVE') {
-    return {
-      ok: false,
-      response: Response.json(
-        { error: 'This student account is not active.' },
-        { status: 403 }
-      ),
-    };
+    return { ok: false, response: studentProfileAccessError(profile.status) };
   }
-
   return { ok: true, userId: gate.userId, profileId: profile.id, sessionId: gate.sessionId };
 }
