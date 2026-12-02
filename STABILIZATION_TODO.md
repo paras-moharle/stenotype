@@ -25,8 +25,22 @@ Baseline `5f5d620`. Prior evidence is in [implementation notes](IMPLEMENTATION_T
 | PERF-04 | Shared catalog dialog increased transfer during the measured trial | Confirmed | [Experiment reverted](PERFORMANCE_BEFORE_AFTER.md) |
 | PERF-05 | Hosted tail latency and intermittent navigation stalls | Requires hosted testing | [Trace plan](PERFORMANCE_BEFORE_AFTER.md) |
 | UI-01 | Practice access, result terminology and device paging feedback | Fixed and verified | `e9eeb4b` |
-| UI-02 | Non-Chromium and device/assistive-technology coverage | Blocked | Firefox and WebKit executables unavailable |
+| UI-02 | Browser and physical-device coverage | Requires hosted testing | Chromium, Firefox and WebKit passed focused desktop-engine checks. Real devices remain. |
 | TEST-01 | Local build, mandatory suites and representative loads | Fixed and verified | [Regression matrix](REGRESSION_TEST_REPORT.md) |
 | RELEASE-01 | Production-equivalent grant, Preview and rollback rehearsal | Requires hosted testing | [Rollout gates](DATABASE_ROLLOUT.md) |
 
 See [implementation report](IMPLEMENTATION_REPORT.md) for corrections, reproduction steps and release verdict.
+
+## Post-stabilization candidate gates
+
+| ID | Status | Evidence or remaining gate |
+| --- | --- | --- |
+| PA-01 | Fixed and verified | Public auth JSON excludes raw session tokens and driver-sourced IP/user-agent metadata. |
+| PA-02 | Fixed and verified | UI logout and password change reject a stale session intent without clearing the newer session. |
+| PA-03 | Fixed and verified | Already-capped account leaves the remaining shared address allowance available. |
+| PA-04 | Fixed and verified | Queued attribution regression and 4,020-request workload passed. |
+| PA-05 | Requires manual decision | Two 100-student batches share the 160 allowance. An admission model for 200 in one window and failure isolation requires a policy decision. |
+| UI-02 | Requires hosted testing | Three local engines passed focused workflows. Real Safari/mobile devices, playback and assistive technology remain. |
+| NAV-02 | Requires manual decision | Noncancelable history and forced close still lose the draft. Adopt bounded authenticated recovery only after the retention decision. |
+| CSP-01 | Requires hosted testing | Strict inline-script denial broke hydration in all three local engines. Current CSP is report-only. |
+| RELEASE-01 | Requires hosted testing | Local restricted-role setup passed. Preview isolation, restricted provider role, old-writer fence, rollback and hosted latency remain gates. |

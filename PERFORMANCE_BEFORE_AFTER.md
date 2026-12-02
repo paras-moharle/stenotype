@@ -69,3 +69,58 @@ optional Vercel revision and session, combined eligibility, pool, driver
 and handler durations. Result review already carries correlated server and
 browser readiness IDs. The reported hosted 14-second response and
 intermittent navigation hang remain open.
+
+## Independent post-stabilization benchmark
+
+One isolated app process with a five-connection pool used the restricted
+role against 1,000 students, 250 dictations and 10,000 synthetic results.
+Each client used an independent session and issued mixed student requests
+with 120–509 ms between operations. These accelerated think times model
+overlap and provide 800 or more samples per level. Latencies are in ms.
+
+| Concurrent clients | Successful | TTFB p50 / p95 / p99 | Total p50 / p95 / p99 | Study pool wait p95 |
+| ---: | ---: | ---: | ---: | ---: |
+| 12 | 804 | 12.91 / 25.02 / 34.34 | 15.72 / 32.38 / 44.93 | 0.1 |
+| 24 | 816 | 10.95 / 23.14 / 34.12 | 13.45 / 31.88 / 44.6 | 0.1 |
+| 32 | 800 | 10.88 / 25.36 / 32.03 | 13.4 / 33.9 / 44.57 | 0.1 |
+| 50 | 800 | 10.36 / 30.5 / 40.74 | 13.86 / 41.91 / 60.47 | 0.1 |
+| 100 | 800 | 17.88 / 50.41 / 65.02 | 27.24 / 115.31 / 178.48 | 6.2 |
+
+There were 4,020 expected responses and zero unexpected statuses. Five
+app connections were observed at all load levels. Periodic database
+samples observed no lock waits in this mixed read workload. CPU consumed
+9.59, 6.95, 5.85, 4.60 and 3.64 process CPU seconds across the five stages.
+A dashboard recovery probe returned 200 in at most 19.6 ms after the
+first stage, and 9.31 ms after the last. Study reported exactly three
+driver statements per sampled request after fixing request-context
+attribution. The old measurement sometimes reported zero to two in
+this same workload. That change is telemetry accuracy.
+
+Process RSS increased from about 262 MiB at the first stage to about
+492 MiB after the last idle sample. The earlier stage ranges fluctuated.
+This short run cannot settle sustained heap growth or leak behavior.
+A long soak with heap/GC samples remains a release check. The earlier
+12-worker workload used a different request mix and scheduling, so its
+percentiles are useful context and cannot isolate a code regression.
+
+Chromium mobile Home used a 393 × 760 viewport, 3× CPU slowdown, 80 ms
+simulated latency and 12 independent cold/warm profile pairs.
+
+| Home metric | Cold p50 | Warm p50 |
+| --- | ---: | ---: |
+| Ready marker | 912.6 ms | 210.8 ms |
+| TTFB | 80.9 ms | 80.8 ms |
+| JavaScript transfer | 216064 bytes | 0 bytes |
+| Script execution before ready | 88.56 ms | 30.52 ms |
+| Browser task time before ready | 264.24 ms | 121.99 ms |
+| Initial session requests | 0 | 0 |
+
+Home retained 60-second ISR, with About and legacy Typing still static.
+The older warm mobile baseline was about 150 ms on a different revision
+and measurement harness. The current warm result is slower against that
+historical reference. Collect paired trace samples before assigning the
+difference to a specific change. The catalog-dialog experiment remains
+reverted. The third Study statement reads the authorized published text
+after Better Auth's session and account validation. Further consolidation
+would require evidence that it preserves the adapter's binding, renewal
+and expiry semantics. No data-path change is justified from these tests.

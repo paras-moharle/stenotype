@@ -1,6 +1,6 @@
 # Stabilization regression test report
 
-## Final local gates
+## Stabilization baseline gates
 
 | Gate | Result |
 | --- | --- |
@@ -75,3 +75,53 @@ document unload warnings. A browser can suppress native warnings. The
 remaining manual decision is whether to add account-scoped draft recovery
 for those cases. Hosted testing also needs sustained production-like
 network and heap capture.
+
+## Post-stabilization independent gate
+
+The extra PostgreSQL test makes 20 environment-gated cases out of 227.
+All dedicated runs passed with zero skips: 4 PostgreSQL, 4 authorized HTTP,
+11 extended Chromium (including the 4-case smoke subset), and 1 restricted
+capacity test. The offline run passed 207 and gated the 20 dedicated cases.
+TypeScript, ESLint, production build, dependency audit, secret scan, migration
+status, drift and integrity checks also passed. Tests use isolated loopback data, including a synthetic legacy fixture
+and a database whose restricted app role differs from its migration owner.
+
+Independent Playwright checks ran in Chromium 158, Firefox 159 and WebKit
+27.2. Each covered Home, About, legacy redirect, student enrollment,
+workspace navigation, study dialog, saved result rendered from the
+fixture, administrator routes, mobile width, first character, guarded
+departure and cross-tab logout. Each also exercised explicit second
+submit with Web Locks removed, a cleared first-setup cookie, and an
+authenticated HTTPS password change that preserved the browser registration
+while clearing the session. The browser binaries and temporary libraries
+were installed outside the workspace and system settings were untouched.
+Full end-to-end feature coverage beyond these focused checks is provided
+by Chromium. Mobile Safari, physical device background termination,
+YouTube playback/fullscreen and live assistive technology still need
+representative device testing.
+
+### NAV-02 and draft recovery verdict
+
+With interception disabled, a same-document history back/forward sequence
+lost the test draft in all three engines. A forced dirty-tab close also
+lost the text. Chromium preserved the exact draft when the native refresh
+warning was canceled. Killing the temporary Chromium process and
+relaunching its profile did not recover the draft. The existing confirmation preserved the input on ordinary
+canceled navigation and the cross-tab logout notice preserved the current
+draft in the open document. A process death or mobile memory eviction
+cannot be depended on to run an unload callback.
+
+Keep the current guards. Do not add plain localStorage or sessionStorage
+recovery for protected input on shared computers. The safe follow-up
+requires a product choice about retaining typed work beyond the tab
+lifetime. If approved, prototype a bounded, server-authorized checkpoint
+encrypted at rest, bound to the account, exact session and editor nonce.
+Persist typed text only, using an inactivity debounce and a periodic
+checkpoint. Exclude restricted reference text, assessment tickets and
+elapsed clocks. Erase on explicit discard or logout, reject after
+revocation and expire automatically. Allow the user to copy or reopen
+checkpoints as untimed practice, never resume them as scored attempts.
+Test overwrites, browser process death, offline and out-of-order writes,
+same-browser account switching, revocation, expiration and deletion
+before enabling the feature. Abrupt offline termination may lose
+keystrokes after the last acknowledged checkpoint.

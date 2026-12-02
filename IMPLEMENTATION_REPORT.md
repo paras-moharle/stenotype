@@ -37,3 +37,42 @@ require an authorized isolated Preview. Browser-native traversal that
 cannot be canceled and cross-engine behavior remain release checks.
 See the [checklist](STABILIZATION_TODO.md), [regressions](REGRESSION_TEST_REPORT.md)
 and [rollout sequence](DATABASE_ROLLOUT.md).
+
+## Post-stabilization independent review
+
+Compared `5f5d620..abfe8e0` and reran the key workflows on a newly
+migrated disposable database with separate owner and runtime accounts.
+
+- **PA-01, public auth payload.** The baseline returned a raw token from
+  both sign-in and get-session. Get-session also returned the user agent
+  and IP address. The public wrappers now return the identity fields the
+  app uses and minimal session metadata. Browser cookies and server-side
+  session validation retain their existing contract. The HTTP suite asserts
+  the response fields and authenticated no-store header.
+- **PA-02, stale tab actions.** Waiting for an origin-wide lock serialized
+  cookie updates but did not identify which account or session initiated an
+  action. Logout and password change from the UI now carry a session ID
+  from the authorized layout or a confirmed session recheck. Both routes
+  reject a stale intent with 409 and leave the current cookie intact.
+  Signed cookies still authenticate the requests. The intent is a freshness
+  check. The API retains support for callers that omit the new header.
+- **PA-03, shared quota fairness.** An already throttled account could
+  consume the shared address allowance before its own quota rejected it.
+  The address charge now checks the indexed account quota at admission.
+  The separate atomic account charge still handles concurrent requests.
+  A controlled counter at 159 stayed at 159 on account rejection, and
+  the next unrelated student was admitted.
+- **PA-04, queued database timing.** Under load some successful Study
+  responses attributed fewer than three statements to the request. The
+  pg pool can dispatch a waiter inside the releasing request's async
+  context. The acquisition callback now restores its caller's context.
+  A max-one-connection regression checks that the queued query is counted
+  for its acquiring request and that the releasing request records zero.
+
+The remaining release verdict is **AMBER**. A local implementation and
+browser pass does not resolve the observed hosted tail or rollout risk.
+See [the post-audit checklist](STABILIZATION_TODO.md).
+
+Code commits are `fe8a028` for session, quota and data minimization and
+`56450c5` for query timing attribution. The final independent results and
+Preview handoff are recorded in the existing six reports.
