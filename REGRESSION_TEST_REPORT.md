@@ -1,0 +1,77 @@
+# Stabilization regression test report
+
+## Final local gates
+
+| Gate | Result |
+| --- | --- |
+| TypeScript and ESLint | Passed |
+| Frozen install, Prisma generation and production build | Passed |
+| Prerender manifest | Home ISR 60 seconds. About and legacy Typing static. Sign in and protected routes dynamic. |
+| Offline tests | 207 passed, 19 environment-gated skips |
+| PostgreSQL | 3 passed, including the legacy upgrade fixture |
+| Authenticated HTTP | 4 passed |
+| Chromium smoke | 4 passed |
+| Extended Chromium | 11 passed with 3× CPU and 80 ms network latency |
+| Restricted capacity | 1 passed |
+| Migration status, drift and integrity | Passed on the fresh local database, restored verification clone and pinned disposable clone as applicable |
+| Dependency audit | Zero advisories |
+| Secret scan and Git whitespace | Passed |
+
+The 19 offline skips are the 3 PostgreSQL, 4 authenticated HTTP, 11
+Chromium and 1 capacity tests. All ran in their respective suites.
+Chromium smoke is a focused subset of the extended suite. The legacy
+fixture was inserted after a normal initial Prisma migration, followed
+by the remaining migrations.
+
+## Load and fault checks
+
+The loopback service processed 1,440 page requests across 30 variants and
+840 mixed requests across 42 variants on each representative database,
+with zero unexpected statuses. The 500-student data had 500 dictations
+and 5,000 synthetic saved rows. The 1,000-student data had 250 dictations
+and 10,000 saved rows. Peak worker concurrency was 12. Twenty account
+switch cycles passed for each dataset.
+
+| Dataset and request group | TTFB p50 / p95 / p99 ms | Total p50 / p95 / p99 ms |
+| --- | ---: | ---: |
+| 500 students, pages | 15.32 / 34.15 / 65.12 | 35.69 / 102.32 / 131.75 |
+| 500 students, mixed | 13.81 / 26.16 / 35.42 | 26.50 / 100.03 / 110.41 |
+| 1,000 students, pages | 18.66 / 42.87 / 58.78 | 38.31 / 106.07 / 138.72 |
+| 1,000 students, mixed | 14.14 / 28.11 / 36.02 | 26.44 / 99.99 / 113.86 |
+
+All four same-address classroom batches passed at both scales. One
+hundred students yielded 100 HTTP 200 responses. On the 1,000-student
+fixture that cohort had p50 148.34 ms, p95 250.36 ms and p99 265.30 ms.
+A distributed attack simulation against one account produced 20 HTTP
+401s then 429. Varying ordinary forwarded headers and email at one
+platform source produced 24 HTTP 401s then 429.
+
+The browser exercised superseded search, failed deletion and reconfirmation,
+filter history, unsaved typing departure, cross-tab sign-in, session
+recovery feedback, transcript loading, device policy changes and
+keyboard popover behavior. Fifty-four admin and 52 student transitions
+and 30 dictation departure cycles succeeded. A separate fault test canceled
+12 study requests, verified database-outage 503 and recovery 200,
+confirmed an aborted submission retry with one saved result, rejected an
+in-flight revoked submission with 403, and observed one successful device
+policy change among eight competing updates. Two simultaneous first sign-ins
+in the same Chromium profile left one device and one session.
+
+## Page and viewport coverage
+
+Chromium captured 70 full-route screenshots over 390, 768, 1366, 1920 and
+3840 px viewports with zero horizontal overflow. Routes included Home,
+About, Sign in, all five student sidebar sections, all five admin sections
+and Admin result detail. Additional browser coverage included permanent
+and per-dictation student results, practice workspace, legacy typing
+redirect, device management and narrow dialog controls. The extended suite
+checked theme persistence, contrast, keyboard focus, first-key capture,
+caret, scoring colors and mobile orientation.
+
+Phone and desktop emulation use Chromium. Firefox, WebKit, real mobile
+assistive technology and browser-history paths without cancelable navigation
+require follow-up. The current draft guard handles cancelable traversals and
+document unload warnings. A browser can suppress native warnings. The
+remaining manual decision is whether to add account-scoped draft recovery
+for those cases. Hosted testing also needs sustained production-like
+network and heap capture.

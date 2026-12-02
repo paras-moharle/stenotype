@@ -1,0 +1,32 @@
+# StenoType stabilization checklist
+
+Permanent checkout `/home/paras/Downloads/stenotype-fixes` on `fix/workspace-boundaries`.
+Baseline `5f5d620`. Prior evidence is in [implementation notes](IMPLEMENTATION_TODO.md) and [audit](AUDIT_TODO.md).
+
+| ID | Finding or verification gate | Status | Commit or evidence |
+| --- | --- | --- | --- |
+| DB-01 | Missing device migrations on the development clone | Fixed and verified | [Eleven matching migrations and guarded dev startup](DATABASE_ROLLOUT.md) |
+| AUTH-01 | Classroom sign-in hit a three-request Better Auth IP rule | Fixed and verified | `e9eeb4b` |
+| AUTH-02 | Initial same-profile requests could create two registrations | Fixed and verified | `e9eeb4b` |
+| AUTH-03 | An administrator mutation could commit after session revocation | Fixed and verified | `e9eeb4b` |
+| AUTH-04 | Password change could remain pending after successful revocation | Fixed and verified | `e9eeb4b` |
+| AUTH-05 | An open guest tab stayed on Home without a notice after sign-in | Fixed and verified | `e9eeb4b` |
+| AUTH-06 | Session recovery lacked terminal feedback | Fixed and verified | `e9eeb4b` |
+| AUTH-07 | Better Auth could return 500 on database interruption | Fixed and verified | `e9eeb4b` |
+| DEP-01 | Two minimatch advisories affected the pinned override | Fixed and verified | `5dc064e` |
+| SEC-01 | Proxy header provenance, cache isolation and HTTPS cookies in the hosted topology | Requires hosted testing | [Security verification](SECURITY_VERIFICATION.md) |
+| NAV-01 | Catalog debounce could supersede intentional departure | Fixed and verified | `e9eeb4b` |
+| NAV-02 | Browser history traversal may be noncancelable | Requires manual decision | [Navigation limitations](REGRESSION_TEST_REPORT.md) |
+| ADMIN-01 | Ambiguous deletion left result dialog stuck | Fixed and verified | `e9eeb4b` |
+| ADMIN-02 | Results filter controls did not restore on Back | Fixed and verified | `e9eeb4b` |
+| PERF-01 | Outer admin fallback kept the destination hidden | Fixed and verified | `ba2e2a9` |
+| PERF-02 | Sequential eligibility and transcript queries added one database round trip | Fixed and verified | `ba2e2a9` |
+| PERF-03 | Query plans, pool, capacity and sign-in overhead | Confirmed | [Loopback plans and measurements](PERFORMANCE_BEFORE_AFTER.md) |
+| PERF-04 | Shared catalog dialog increased transfer during the measured trial | Confirmed | [Experiment reverted](PERFORMANCE_BEFORE_AFTER.md) |
+| PERF-05 | Hosted tail latency and intermittent navigation stalls | Requires hosted testing | [Trace plan](PERFORMANCE_BEFORE_AFTER.md) |
+| UI-01 | Practice access, result terminology and device paging feedback | Fixed and verified | `e9eeb4b` |
+| UI-02 | Non-Chromium and device/assistive-technology coverage | Blocked | Firefox and WebKit executables unavailable |
+| TEST-01 | Local build, mandatory suites and representative loads | Fixed and verified | [Regression matrix](REGRESSION_TEST_REPORT.md) |
+| RELEASE-01 | Production-equivalent grant, Preview and rollback rehearsal | Requires hosted testing | [Rollout gates](DATABASE_ROLLOUT.md) |
+
+See [implementation report](IMPLEMENTATION_REPORT.md) for corrections, reproduction steps and release verdict.
