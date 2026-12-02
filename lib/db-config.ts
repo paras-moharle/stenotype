@@ -1,4 +1,5 @@
 import type { PoolConfig } from 'pg';
+import { verificationHost } from '../scripts/dev-config.mjs';
 
 /**
  * pg pool settings for the Prisma driver adapter.
@@ -18,7 +19,9 @@ import type { PoolConfig } from 'pg';
 export const poolConfig: PoolConfig = {
   max: 5,
   connectionTimeoutMillis: 5000,
-  idleTimeoutMillis: 10_000,
+  // The guarded dev process reaches Neon across regions. Keep its
+  // existing five slots available between ordinary navigation pauses.
+  idleTimeoutMillis: process.env.NODE_ENV === 'development' ? 60_000 : 10_000,
   allowExitOnIdle: true,
 };
 
@@ -29,5 +32,10 @@ export function runtimeDatabaseUrl(raw = process.env.DATABASE_URL) {
   const url = new URL(raw);
   if (!url.hostname.endsWith('.neon.tech')) return raw;
   url.searchParams.set('sslmode', 'verify-full');
+  if (process.env.NODE_ENV === 'development' && url.hostname === verificationHost) {
+    // This endpoint supports PostgreSQL direct TLS. Certificate and host
+    // verification are identical, with one fewer negotiation round trip.
+    url.searchParams.set('sslnegotiation', 'direct');
+  }
   return url.href;
 }

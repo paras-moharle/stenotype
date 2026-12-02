@@ -3,7 +3,7 @@ import { APIError } from 'better-auth/api';
 import { db } from './db';
 import { getStorageCapacity } from './db-capacity';
 import { lockStudentAccount } from './student-account-lock';
-import { signInSnapshot } from './admitted-sign-in';
+import { measureSignInPhase, signInSnapshot } from './admitted-sign-in';
 import { deviceDigest, sessionDeviceCookie } from './device-cookie';
 import { deviceLabels } from './device-labels';
 
@@ -25,11 +25,12 @@ export const deviceAuthAdapter: ReturnType<typeof prismaAdapter> = options => {
       if (input.model !== 'session') return adapter.create<T, R>(input);
       const admission = signInSnapshot.getStore();
       const { userId, userAgent } = input.data as { userId?: unknown; userAgent?: unknown };
-      if (!admission || admission.id !== userId) throw ineligible();
-      if (admission.role === 'admin') return adapter.create<T, R>(input);
-      if (admission.role !== 'student' || !admission.deviceToken) throw ineligible();
+      const verified = admission?.account;
+      if (!admission || !verified || verified.id !== userId) throw ineligible();
+      if (verified.role === 'admin') return measureSignInPhase('session_write', () => adapter.create<T, R>(input));
+      if (verified.role !== 'student') throw ineligible();
 
-      const digest = deviceDigest(admission.id, admission.deviceToken);
+      const digest = deviceDigest(verified.id, admission.deviceToken);
       // Coarse display labels never take part in recognizing a browser.
       const labels = deviceLabels(typeof userAgent === 'string' ? userAgent : '');
       // Run the cached capacity check outside the transaction. A known
@@ -37,29 +38,36 @@ export const deviceAuthAdapter: ReturnType<typeof prismaAdapter> = options => {
       const mayRegister = await getStorageCapacity()
         .then(capacity => capacity.level !== 'restricted', () => false);
 
-      const entered = await db.$transaction(async tx => {
-        const account = await lockStudentAccount(tx, admission.id);
-        if (!account || account.banned || account.updatedAt.getTime() !== admission.updatedAt) throw ineligible();
-        const profile = await tx.studentProfile.findUnique({
-          where: { userId: account.id }, select: { status: true, deviceLimit: true },
-        });
-        if (profile?.status !== 'ACTIVE') throw ineligible();
-
-        const key = { userId_digest: { userId: account.id, digest } };
-        const [activity] = await tx.$queryRaw<{ knownId: string | null; lastId: string | null; replaced: boolean }[]>`
-          SELECT
-            (SELECT id FROM "StudentDevice" WHERE "userId" = ${account.id} AND digest = ${digest}) AS "knownId",
-            (SELECT id FROM "StudentDevice" WHERE "userId" = ${account.id}
+      const entered = await measureSignInPhase('device_session', () => db.$transaction(async tx => {
+        const account = await lockStudentAccount(tx, verified.id);
+        if (!account || account.banned || account.updatedAt.getTime() !== verified.updatedAt.getTime()) throw ineligible();
+        // Read registry state after the account lock, so queued sign-ins
+        // see changes made by the transaction that just released the lock.
+        const [activity] = await tx.$queryRaw<{
+          status: string; deviceLimit: number | null; count: number;
+          knownId: string | null; lastId: string | null; replaced: boolean;
+        }[]>`
+          SELECT p.status::text AS status, p."deviceLimit",
+            CASE WHEN known.id IS NULL AND p."deviceLimit" IS NOT NULL
+              THEN (SELECT count(*)::int FROM "StudentDevice" WHERE "userId" = p."userId")
+              ELSE 0
+            END AS count,
+            known.id AS "knownId",
+            (SELECT id FROM "StudentDevice" WHERE "userId" = p."userId"
               ORDER BY "lastUsedAt" DESC, id ASC LIMIT 1) AS "lastId",
-            EXISTS (SELECT 1 FROM "session" WHERE "userId" = ${account.id} AND "expiresAt" > now()) AS replaced
+            EXISTS (SELECT 1 FROM "session" WHERE "userId" = p."userId" AND "expiresAt" > now()) AS replaced
+          FROM "StudentProfile" p
+          LEFT JOIN "StudentDevice" known ON known."userId" = p."userId" AND known.digest = ${digest}
+          WHERE p."userId" = ${account.id}
         `;
+        if (activity?.status !== 'ACTIVE') throw ineligible();
         let deviceId: string;
         if (activity.knownId) {
           deviceId = activity.knownId;
-          await tx.studentDevice.update({ where: key, data: { ...labels, lastUsedAt: new Date() } });
+          await tx.studentDevice.update({ where: { id: deviceId }, data: { ...labels, lastUsedAt: new Date() } });
         } else {
-          const limit = profile.deviceLimit;
-          if (limit !== null && (await tx.studentDevice.count({ where: { userId: account.id } })) >= limit) throw new APIError('FORBIDDEN', {
+          const limit = activity.deviceLimit;
+          if (limit !== null && activity.count >= limit) throw new APIError('FORBIDDEN', {
             code: 'DEVICE_LIMIT_REACHED', message: 'This account has reached its registered device limit.',
           });
           if (!mayRegister) throw new APIError('SERVICE_UNAVAILABLE', {
@@ -79,12 +87,27 @@ export const deviceAuthAdapter: ReturnType<typeof prismaAdapter> = options => {
           id: deviceId, isNew: !activity.knownId, replaced: activity.replaced,
           switched: activity.lastId !== null && activity.lastId !== deviceId,
         } };
-      });
+      }));
       admission.deviceEvent = entered.event;
       return entered.session;
     },
     async findOne<T>(input: Parameters<typeof adapter.findOne>[0]): Promise<T | null> {
-      const row = await adapter.findOne<T & { userId?: string; deviceDigest?: string | null; user?: { role?: string } }>(input);
+      const admission = signInSnapshot.getStore();
+      const isCredentialLookup = admission && input.model === 'user' && input.join?.account &&
+        input.where.length === 1 && input.where[0].field === 'email' &&
+        input.where[0].value === admission.email;
+      const load = () => adapter.findOne<T & {
+        id?: string; email?: string; updatedAt?: Date; role?: string;
+        userId?: string; deviceDigest?: string | null; user?: { role?: string };
+      }>(input);
+      const row = await (isCredentialLookup ? measureSignInPhase('credential_lookup', load) : load());
+      // Capture the exact account row used by Better Auth for credential
+      // verification. Enrollment still requires a successful session create
+      // and rechecks the account revision under its database lock.
+      if (isCredentialLookup && row && row.email === admission.email &&
+          row.id && row.updatedAt instanceof Date && row.role) {
+        admission.account = { id: row.id, updatedAt: row.updatedAt, role: row.role };
+      }
       if (input.model !== 'session' || !row) return row;
       // All public session reads use the joined user and request-scoped
       // device cookie. Return null before Better Auth can renew a mismatch.

@@ -1,7 +1,8 @@
 import { APIError, createAuthEndpoint } from 'better-auth/api';
 import { deleteSessionCookie } from 'better-auth/cookies';
 import { after } from 'next/server';
-import { signInSnapshot } from './admitted-sign-in';
+import { hashPassword, verifyPassword } from 'better-auth/crypto';
+import { measureSignInPhase, signInSnapshot } from './admitted-sign-in';
 import { developmentOrigins, exactOrigin } from './auth-origins';
 import { betterAuth } from 'better-auth';
 import { deviceAuthAdapter } from './device-auth-adapter';
@@ -24,6 +25,10 @@ export const auth = betterAuth({
     requireEmailVerification: false,
     minPasswordLength: 8,
     maxPasswordLength: 128,
+    password: {
+      hash: value => measureSignInPhase('password_work', () => hashPassword(value)),
+      verify: input => measureSignInPhase('password_work', () => verifyPassword(input)),
+    },
     // No public sign-up: admins create every account.
     ...signUpPolicy,
   },
@@ -50,6 +55,8 @@ export const auth = betterAuth({
   rateLimit: rateLimitConfig,
 
   advanced: {
+    // Prisma relation joins keep session and account reads in one PostgreSQL statement.
+    database: { joins: true },
     ipAddress: {
       // Only Vercel's platform-provided address is used for IP buckets.
       ipAddressHeaders: process.env.VERCEL === '1' ? ['x-vercel-forwarded-for'] : [],

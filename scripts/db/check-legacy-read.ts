@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { db } from '@/lib/db';
+import { loadStudentDashboard } from '@/lib/student-dashboard';
 import { dictationAttemptsWhere } from '@/lib/dictation-history';
 
 async function main() {
@@ -15,7 +16,13 @@ async function main() {
       id: 'legacy-fixture-valid-attempt',
       dictation: { title: 'Legacy fixture' },
     }]);
-    console.log('PASS: current Prisma query safely excludes the legacy null relation.');
+    const dashboard = await loadStudentDashboard('legacy-fixture-student');
+    assert.deepEqual(dashboard.recentAttempts.map(({ id, title }) => ({ id, title })), [
+      { id: 'legacy-fixture-valid-attempt', title: 'Legacy fixture' },
+    ]);
+    const unrelated = await loadStudentDashboard('different-student');
+    assert.deepEqual(unrelated.recentAttempts, [], 'dashboard must not query another student’s results');
+    console.log('PASS: both production reads exclude the legacy null relation.');
   } finally {
     await db.$disconnect();
   }

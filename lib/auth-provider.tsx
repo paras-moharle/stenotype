@@ -222,7 +222,7 @@ export function AuthProvider({
       throw new Error('Sign-in could not be confirmed. Reload the sign-in page to check your session before trying again.');
     }
 
-    if (!res.ok) throw new Error(signInFailure(res.status, await res.json().catch(() => null)));
+    if (!res.ok) throw new Error(signInFailure(res.status, await res.json().catch(() => null), res.headers.get('Retry-After')));
 
     const data = await res.json();
     const signedIn = data?.user as AppUser | undefined;

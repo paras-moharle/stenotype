@@ -6,7 +6,6 @@ const source = (path) => readFileSync(new URL('../' + path, import.meta.url), 'u
 
 test('legacy-compatible readers filter null dictations and migrated admin reads rely on the constraint', () => {
   for (const page of [
-    'app/student/dashboard/page.tsx',
     'app/student/results/page.tsx',
     'app/api/student/attempts/route.ts',
   ]) {

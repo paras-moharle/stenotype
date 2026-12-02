@@ -1,6 +1,5 @@
 import { StudentGreeting } from '@/components/student/student-greeting';
-import { db } from '@/lib/db';
-import { dictationAttemptsWhere } from '@/lib/dictation-history';
+import { loadStudentDashboard } from '@/lib/student-dashboard';
 import { requireStudentPage } from '@/lib/student-session';
 import { formatISTDate } from '@/lib/datetime';
 import { WorkspaceLink } from '@/components/ui/workspace-link';
@@ -10,27 +9,7 @@ export const dynamic = 'force-dynamic';
 
 export default async function StudentDashboardPage() {
   const { profile } = await requireStudentPage();
-  const attemptWhere = { ...dictationAttemptsWhere, studentId: profile.id };
-  const [recentAttempts, availableDictations] = await Promise.all([
-    db.typingAttempt.findMany({
-      where: attemptWhere,
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      take: 5,
-      select: {
-        id: true,
-        wpm: true,
-        accuracy: true,
-        createdAt: true,
-        dictation: { select: { title: true } },
-      },
-    }),
-    db.dictation.findMany({
-      where: { status: 'PUBLISHED' },
-      take: 6,
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      select: { id: true, title: true, category: true },
-    }),
-  ]);
+  const { recentAttempts, availableDictations } = await loadStudentDashboard(profile.id);
 
   return (
     <div className="space-y-10">
@@ -111,7 +90,7 @@ export default async function StudentDashboardPage() {
                     <div className="font-mono font-semibold tabular-nums text-foreground">{attempt.wpm} net WPM</div>
                     <div className="text-sm text-muted-foreground">
                       {attempt.accuracy}% attempted accuracy
-                      {attempt.dictation ? ` · ${attempt.dictation.title}` : ''}
+                      {attempt.title && ` · ${attempt.title}`}
                     </div>
                   </div>
                 </div>
