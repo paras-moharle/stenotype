@@ -59,6 +59,17 @@ const jsonHeaders = {
 };
 
 test('sign-out clears the cookie and kills the session', { skip }, async () => {
+  const home = await fetch(base);
+  assert.equal(home.status, 200);
+  const enforced = home.headers.get('content-security-policy') ?? '';
+  for (const directive of ["object-src 'none'", "frame-src 'none'", "form-action 'self'"]) {
+    assert.ok(enforced.split('; ').includes(directive));
+  }
+  assert.doesNotMatch(enforced, /(?:default|script)-src/);
+  assert.match(home.headers.get('content-security-policy-report-only') ?? '', /script-src/);
+  assert.match(home.headers.get('permissions-policy') ?? '', /camera=\(\)/);
+  await home.arrayBuffer();
+
   // 1. Sign in.
   const signIn = await signInRequest(`${base}/api/auth/sign-in/email`, {
     method: 'POST',
@@ -67,6 +78,10 @@ test('sign-out clears the cookie and kills the session', { skip }, async () => {
   });
   assert.equal(signIn.status, 200, `sign-in returned ${signIn.status}`);
   assert.match(signIn.headers.get('server-timing') ?? '', /pg_acquire;dur=[0-9.]+;desc="checkouts=[1-9][0-9]*/);
+
+  for (const phase of ['credential_lookup', 'password_work', 'device_session']) {
+    assert.ok(signIn.headers.get('server-timing')?.includes(phase + ';dur='));
+  }
 
   const signInBody = await signIn.json();
   assert.deepEqual(Object.keys(signInBody), ['user'], 'the cookie is the only credential in the response');
