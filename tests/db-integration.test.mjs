@@ -170,3 +170,75 @@ test('queued PostgreSQL queries are attributed to the request that acquires the 
     await pool.end();
   }
 });
+
+test('sign-in reserves concurrent account, pair and address allowances atomically', {
+  skip: enabled ? false : 'requires a migrated isolated database and STENO_DISPOSABLE_DB=YES',
+}, async () => {
+  const pool = new pg.Pool({ connectionString: url });
+  const { admitSignIn, signInQuotaKeys } = await import('../lib/sign-in-quota.ts');
+  const nonce = randomUUID();
+  const first = signInQuotaKeys(nonce + '@example.test', '192.0.2.1', nonce);
+  const other = signInQuotaKeys(nonce + '-other@example.test', '192.0.2.1', nonce);
+  const elsewhere = signInQuotaKeys(nonce + '@example.test', '192.0.2.2', nonce);
+  const keys = [...new Set([...first, ...other, ...elsewhere].map(({ key }) => key))];
+  const counts = async () => Object.fromEntries((await pool.query(
+    'SELECT "key", "count" FROM "AbuseBucket" WHERE "key" = ANY($1)', [keys],
+  )).rows.map(({ key, count }) => [key, count]));
+  try {
+    const contested = await Promise.all(Array.from({ length: 12 }, () => admitSignIn(first)));
+    assert.equal(contested.filter(Boolean).length, 4);
+    assert.deepEqual(await counts(), Object.fromEntries(first.map(({ key }) => [key, 4])));
+    assert.equal(await admitSignIn(other), true, 'an unrelated classmate has a separate pair and account budget');
+    assert.equal(await admitSignIn(elsewhere), true, 'the same account can use another address within its account budget');
+
+    await pool.query('UPDATE "AbuseBucket" SET "count" = 320 WHERE "key" = $1', [first[1].key]);
+    const full = await counts();
+    assert.equal(await admitSignIn(other), false, 'the aggregate address backstop still applies');
+    assert.deepEqual(await counts(), full, 'a rejected address debit leaves account and pair counts unchanged');
+
+    await pool.query('UPDATE "AbuseBucket" SET "count" = 20 WHERE "key" = $1', [first[0].key]);
+    const capped = await counts();
+    assert.equal(await admitSignIn(elsewhere), false, 'an address change cannot bypass the account ceiling');
+    assert.deepEqual(await counts(), capped);
+  } finally {
+    await pool.query('DELETE FROM "AbuseBucket" WHERE "key" = ANY($1)', [keys]);
+    await pool.end();
+  }
+});
+
+test('expired counter pruning has a shared claim and preserves active and locked rows', {
+  skip: enabled ? false : 'requires a migrated isolated database and STENO_DISPOSABLE_DB=YES',
+}, async () => {
+  const pool = new pg.Pool({ connectionString: url });
+  const { pruneExpiredAbuseBuckets } = await import('../lib/db-maintenance.ts');
+  const nonce = randomUUID();
+  const locker = await pool.connect();
+  try {
+    await pool.query(`INSERT INTO "AbuseBucket" ("key", "count", "resetAt")
+      SELECT $1 || '-' || i, 1, now() - interval '1 day'
+      FROM generate_series(1, 501) AS i`, [nonce]);
+    await pool.query(`INSERT INTO "AbuseBucket" ("key", "count", "resetAt")
+      VALUES ($1, 1, now() + interval '1 day')`, [nonce + '-active']);
+    await locker.query('BEGIN');
+    await locker.query('SELECT pg_advisory_xact_lock(19237141, 2)');
+    assert.equal(await pruneExpiredAbuseBuckets({ force: true }), null);
+    await locker.query('ROLLBACK');
+
+    await locker.query('BEGIN');
+    await locker.query('SELECT "key" FROM "AbuseBucket" WHERE "key" = $1 FOR UPDATE', [nonce + '-1']);
+    assert.equal(await pruneExpiredAbuseBuckets({ force: true }), 500);
+    assert.equal(await pruneExpiredAbuseBuckets(), null);
+    const remaining = async () => (await pool.query(
+      'SELECT "key" FROM "AbuseBucket" WHERE "key" LIKE $1 ORDER BY "key"', [nonce + '-%'],
+    )).rows.map(row => row.key);
+    assert.deepEqual(await remaining(), [nonce + '-1', nonce + '-active']);
+    await locker.query('ROLLBACK');
+    assert.equal(await pruneExpiredAbuseBuckets({ force: true }), 1);
+    assert.deepEqual(await remaining(), [nonce + '-active']);
+  } finally {
+    await locker.query('ROLLBACK');
+    locker.release();
+    await pool.query('DELETE FROM "AbuseBucket" WHERE "key" LIKE $1', [nonce + '-%']);
+    await pool.end();
+  }
+});
