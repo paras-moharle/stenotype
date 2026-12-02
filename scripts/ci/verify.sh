@@ -79,7 +79,7 @@ if [[ "$mode" == extended ]]; then
   exit
 fi
 
-run_required database 3 tests/db-integration.test.mjs
+run_required database 4 tests/db-integration.test.mjs
 start_server "$port"
 run_required authentication 4 tests/auth-http.test.mjs
 # A new app process resets the process-local login quota between distinct suites.

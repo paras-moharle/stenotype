@@ -1,3 +1,4 @@
+import { measureDbAcquisition, TimedPgPool } from '../lib/db-timing.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -145,5 +146,27 @@ test('maintenance coordinates workers and expires only eligible operational data
     await pool.end();
     if (previous === undefined) delete process.env.DATABASE_URL;
     else process.env.DATABASE_URL = previous;
+  }
+});
+
+test('queued PostgreSQL queries are attributed to the request that acquires the client', {
+  skip: enabled ? false : 'requires an isolated PostgreSQL database and STENO_DISPOSABLE_DB=YES',
+}, async () => {
+  const pool = new TimedPgPool({ connectionString: url, max: 1 });
+  try {
+    const held = await pool.connect();
+    const queued = measureDbAcquisition(async timing => {
+      await pool.query('SELECT 1');
+      return timing;
+    });
+    const releasing = await measureDbAcquisition(async timing => {
+      held.release();
+      assert.equal((await queued).acquisitions, 1);
+      return timing;
+    });
+    assert.equal((await queued).queryCount, 1);
+    assert.equal(releasing.queryCount, 0);
+  } finally {
+    await pool.end();
   }
 });

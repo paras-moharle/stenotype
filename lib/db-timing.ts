@@ -1,4 +1,4 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
+import { AsyncLocalStorage, AsyncResource } from 'node:async_hooks';
 import { Pool, type PoolClient } from 'pg';
 
 type Timing = { acquisitions: number; connectionMs: number; newConnections: number; queryCount: number; roundTripMs: number; authGateMs: number };
@@ -79,10 +79,12 @@ export class TimedPgPool extends Pool {
       }
     };
     if (callback) {
-      return super.connect((error, client, done) => {
+      // pg may drain its wait queue inside the request releasing the
+      // previous checkout. Run the callback under the acquiring request.
+      return super.connect(AsyncResource.bind((error, client, done) => {
         record(client);
         callback(error, client, done);
-      });
+      }));
     }
     return super.connect().then(client => {
       record(client);
