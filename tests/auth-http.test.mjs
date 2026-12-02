@@ -61,6 +61,15 @@ const jsonHeaders = {
 test('sign-out clears the cookie and kills the session', { skip }, async () => {
   const home = await fetch(base);
   assert.equal(home.status, 200);
+  assert.match(home.headers.get('vary') ?? '', /(?:^|,\s*)rsc(?:,|$)/i);
+  for (const path of ['/', '/about', '/typing']) {
+    const publicEntry = await fetch(base + path, { redirect: 'manual' });
+    const policy = publicEntry.headers.get('cache-control') ?? '';
+    assert.match(policy, /max-age=0/);
+    assert.match(policy, /must-revalidate/);
+    assert.doesNotMatch(policy, /stale-while-revalidate/);
+    await publicEntry.arrayBuffer();
+  }
   const enforced = home.headers.get('content-security-policy') ?? '';
   for (const directive of ["object-src 'none'", "frame-src 'none'", "form-action 'self'"]) {
     assert.ok(enforced.split('; ').includes(directive));
@@ -101,7 +110,8 @@ test('sign-out clears the cookie and kills the session', { skip }, async () => {
   assert.equal(await mismatch.json(), null);
   const guest = await fetch(base + '/', { headers: { cookie: seedDeviceCookie }, redirect: 'manual' });
   assert.equal(guest.status, 200);
-  assert.match(guest.headers.get('cache-control'), /s-maxage=60/);
+  assert.match(guest.headers.get('cache-control') ?? '', /must-revalidate/);
+  assert.match(await guest.text(), /Sign in/);
 
   // 2. The session is alive.
   const before = await fetch(`${base}/api/auth/get-session`, {

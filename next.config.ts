@@ -41,6 +41,13 @@ const nextConfig: NextConfig = {
     ].join('; ');
 
     return [
+      // Vercel consumes s-maxage and stale-while-revalidate at the CDN.
+      // A standalone Next server sends them directly to browsers, where
+      // a cached guest document can hide a newly authenticated session.
+      ...(process.env.VERCEL === '1' ? [] : ['/', '/about', '/typing'].map(source => ({
+        source,
+        headers: [{ key: 'Cache-Control', value: 'private, max-age=0, must-revalidate' }],
+      }))),
       {
         source: '/(.*)',
         headers: [

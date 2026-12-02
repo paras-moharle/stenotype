@@ -36,6 +36,14 @@ pnpm exec prisma migrate deploy
 if [[ "$mode" == mandatory ]]; then pnpm db:check-sync; fi
 # Frozen installation has already run postinstall, including Prisma generation.
 pnpm exec next build
+node -e '
+  const assert = require("node:assert/strict")
+  const fs = require("node:fs")
+  const dir = process.env.STENO_CI_DIST_DIR || ".next"
+  const { routes } = JSON.parse(fs.readFileSync(dir + "/prerender-manifest.json", "utf8"))
+  assert.equal(routes["/"]?.initialRevalidateSeconds, 60)
+  for (const path of ["/about", "/typing"]) assert.equal(routes[path]?.initialRevalidateSeconds, false)
+'
 pnpm db:seed
 
 server_pid=
