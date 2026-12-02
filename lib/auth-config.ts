@@ -41,6 +41,9 @@ export const rateLimitConfig: BetterAuthRateLimitOptions = {
     // Never throttle these. A 429 on a session check looks exactly
     // like being logged out, and a 429 on sign-out leaves the user
     // signed in.
+    // Keep the process-local backstop in addition to the shared IP,
+    // invalid-credential and account quotas in the public sign-in route.
+    '/sign-in/email': { window: 10, max: 120 },
     '/get-session': false,
     '/sign-out': false,
     '/stenotype/sign-out': false,

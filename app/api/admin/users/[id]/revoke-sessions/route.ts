@@ -1,3 +1,4 @@
+import { checkAdminAtCommit } from '@/lib/admin/authorized-mutation';
 import { timeAdminMutation } from '@/lib/admin/mutation-timing';
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
@@ -28,8 +29,12 @@ async function postRoute(
   }
 
   const result = await db.$transaction(async tx => {
-    // Serialize revocation with student result saves and credential changes.
-    await tx.$queryRaw`SELECT "id" FROM "user" WHERE "id" = ${id} FOR UPDATE`;
+    // Serialize with account changes and order locks when two admins revoke
+    // each other's sessions. Self-revocation is authorized before deletion.
+    await tx.$queryRaw`
+      SELECT id FROM "user" WHERE id IN (${id}, ${gate.userId}) ORDER BY id FOR UPDATE
+    `;
+    await checkAdminAtCommit(tx, gate);
     return tx.session.deleteMany({ where: { userId: id } });
   });
 

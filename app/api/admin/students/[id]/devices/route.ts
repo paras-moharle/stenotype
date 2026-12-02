@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { requireAdmin } from '@/lib/admin/require-admin';
+import { authorizedAdminMutation } from '@/lib/admin/authorized-mutation';
 import { timeAdminMutation } from '@/lib/admin/mutation-timing';
 import { readJson } from '@/lib/mutation-request';
 import { lockStudentAccount } from '@/lib/student-account-lock';
@@ -66,7 +67,7 @@ async function update(request: Request, { params }: { params: Promise<{ id: stri
   if (!student) return missing();
 
   const action = parsed.data;
-  const result = await db.$transaction(async tx => {
+  const result = await authorizedAdminMutation(gate, async tx => {
     const account = await lockStudentAccount(tx, student.userId);
     if (!account) return null;
     const profile = await tx.studentProfile.findUniqueOrThrow({

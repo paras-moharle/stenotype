@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { workspaceNavigationEvent } from '@/components/ui/workspace-link';
 import { useSearchParams } from 'next/navigation';
 import { adminListRequest, readAdminListView } from '@/lib/admin/list-view';
 
@@ -53,7 +54,12 @@ export function useAdminList<Row>(resource: 'students' | 'dictations', initial: 
         setDraft(null);
       }
     }, 250);
-    return () => window.clearTimeout(timer);
+    const cancel = () => window.clearTimeout(timer);
+    window.addEventListener(workspaceNavigationEvent, cancel);
+    return () => {
+      cancel();
+      window.removeEventListener(workspaceNavigationEvent, cancel);
+    };
   }, [query, committed, changeView]);
 
   useEffect(() => {

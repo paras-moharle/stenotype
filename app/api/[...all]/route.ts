@@ -1,4 +1,4 @@
-import { dbAcquisitionTiming, measureDbAcquisition } from '@/lib/db-timing';
+import { dbAcquisitionTiming, dbRoundTripTiming, measureDbAcquisition } from '@/lib/db-timing';
 import { after } from 'next/server';
 import { getStorageCapacity } from '@/lib/db-capacity';
 import { scheduleDatabaseMaintenance } from '@/lib/schedule-database-maintenance';
@@ -33,18 +33,31 @@ async function handlePublicAuth(request: Request) {
     const data = payload.data;
     if (data && typeof data === 'object' && 'email' in data && typeof data.email === 'string') {
       const email = data.email.trim().toLowerCase();
+      const browserToken = readDeviceCookie(request.headers);
+      if (!browserToken) {
+        // Establish the registration cookie independently of credentials.
+        // Concurrent requests without a cookie cannot enroll any browser.
+        return Response.json({ code: 'BROWSER_COOKIE_REQUIRED' }, {
+          status: 428, headers: { 'Cache-Control': 'private, no-store', 'Set-Cookie': serializeDeviceCookie(newDeviceCookie()) },
+        });
+      }
       return measureDbAcquisition(async timing => {
         const quotaStarted = performance.now();
         const secret = (await auth.$context).secret;
         const windowMs = 5 * 60_000;
         const throttle = () => Response.json({ message: 'Too many sign-in attempts. Try again in a few minutes.' }, {
-          status: 429, headers: { 'Retry-After': String(windowMs / 1000) },
+          status: 429, headers: { 'Retry-After': String(windowMs / 1000), 'Cache-Control': 'no-store' },
         });
         const key = (value: string) => createHmac('sha256', secret).update(value).digest('hex');
         const vercelIp = process.env.VERCEL === '1'
           ? request.headers.get('x-vercel-forwarded-for')?.trim()
           : undefined;
-        if (vercelIp && isIP(vercelIp) && !(await takeSharedQuota(`login-ip:${key(vercelIp)}`, 100, windowMs))) {
+        if (process.env.VERCEL === '1' && (!vercelIp || !isIP(vercelIp))) {
+          return Response.json({ code: 'AUTH_UNAVAILABLE' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+        }
+        const ipKey = vercelIp ? key(vercelIp) : null;
+        const failureKey = ipKey ? `login-fail-ip:${ipKey}` : null;
+        if (ipKey && failureKey && !await takeSharedQuota(`login-ip:${ipKey}`, 160, windowMs, { key: failureKey, limit: 24 })) {
           return throttle();
         }
         if (!(await takeSharedQuota(`login:${key(email)}`, 20, windowMs))) {
@@ -56,9 +69,12 @@ async function handlePublicAuth(request: Request) {
           select: { id: true, role: true, updatedAt: true },
         });
         const admissionStarted = performance.now();
-        const deviceToken = user?.role === 'student' ? readDeviceCookie(request.headers) ?? newDeviceCookie() : null;
+        const deviceToken = user?.role === 'student' ? browserToken : null;
         const admission = user ? { id: user.id, updatedAt: user.updatedAt.getTime(), role: user.role, deviceToken } : null;
         const result = await signInSnapshot.run(admission, () => handler.POST(request));
+        if (result.status === 401 && failureKey) {
+          await takeSharedQuota(failureKey, 24, windowMs);
+        }
         const completed = performance.now();
         scheduleDatabaseMaintenance();
         if (user && (result.status === 401 || result.status === 403 || result.status === 503)) {
@@ -86,13 +102,18 @@ async function handlePublicAuth(request: Request) {
           ['quota', lookupStarted - quotaStarted],
           ['account', admissionStarted - lookupStarted],
           ['admission', completed - admissionStarted],
-        ].map(([name, duration]) => `${name};dur=${Number(duration).toFixed(1)}`).concat(dbAcquisitionTiming(timing)).join(', '));
+        ].map(([name, duration]) => `${name};dur=${Number(duration).toFixed(1)}`).concat(dbAcquisitionTiming(timing), dbRoundTripTiming(timing)).join(', '));
         return new Response(result.body, { status: result.status, headers });
       });
     }
   }
   if (request.method !== 'GET') return handler.POST(request);
   const result = await sessionDeviceCookie.run(readDeviceCookie(request.headers), () => handler.GET(request));
+  if (result.status >= 500) {
+    // Better Auth can respond with its own 500 instead of throwing. A
+    // failed lookup is temporary unavailability, never an ended session.
+    return Response.json({ code: 'AUTH_UNAVAILABLE' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  }
   const headers = new Headers(result.headers);
   headers.set('Cache-Control', 'private, no-store');
   return new Response(result.body, { status: result.status, headers });

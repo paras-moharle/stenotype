@@ -68,7 +68,7 @@ export default async function AdminDashboardPage() {
           hint={`${students.active} active`}
         />
         <AdminStat label="Dictations" value={publishedDictations} hint="published" />
-        <AdminStat label="Attempts" value={totalAttempts} hint="dictation only" />
+        <AdminStat label="Saved results" value={totalAttempts} hint="dictation only" />
       </div>
 
       {/* Recent activity */}

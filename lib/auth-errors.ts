@@ -18,6 +18,7 @@ export function messageFrom(data: unknown, fallback: string): string {
 
 export function signInFailure(status: number, data: unknown): string {
   const code = data && typeof data === 'object' && 'code' in data ? data.code : null;
+  if (status === 428) return 'Your browser could not establish its registration cookie. Allow cookies and use a current browser on HTTPS or localhost.';
   if (status === 429) return 'Too many sign-in attempts. Wait a few minutes and try again.';
   if (status === 403 && code === 'DEVICE_LIMIT_REACHED') return 'Your account has reached its device limit. Use a registered browser or ask your administrator to remove a device.';
   if (status === 503 && code === 'DEVICE_STORAGE_UNAVAILABLE') return 'New devices cannot be registered right now. Use a registered browser or contact your administrator.';

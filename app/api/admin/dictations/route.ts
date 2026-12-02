@@ -1,3 +1,4 @@
+import { authorizedAdminMutation } from '@/lib/admin/authorized-mutation';
 import { timeAdminMutation } from '@/lib/admin/mutation-timing';
 import { createHash, randomUUID } from 'node:crypto';
 import { rejectStorageGrowth } from '@/lib/db-capacity';
@@ -63,7 +64,7 @@ async function postRoute(request: Request) {
   const capacity = await rejectStorageGrowth();
   if (capacity) return capacity;
 
-  const value = await db.$transaction(async tx => {
+  const value = await authorizedAdminMutation(gate, async tx => {
     const dictationId = randomUUID();
     const receiptValue = digest + ':' + dictationId;
     // App-owned permanent receipt, isolated from Better Auth identifiers.

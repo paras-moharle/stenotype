@@ -1,10 +1,10 @@
+import { authorizedAdminMutation, AdminSessionEnded } from '@/lib/admin/authorized-mutation';
 import { timeAdminMutation } from '@/lib/admin/mutation-timing';
 import { rejectStorageGrowth } from '@/lib/db-capacity';
 import { readJson } from '@/lib/mutation-request';
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
-import { db } from '@/lib/db';
 import { requireAdmin } from '@/lib/admin/require-admin';
 import { createStudentSchema } from '@/lib/admin/schemas';
 import { isUniqueViolation } from '@/lib/prisma-errors';
@@ -46,7 +46,7 @@ async function postRoute(request: Request) {
   try {
     const id = randomUUID();
     const passwordHash = await (await auth.$context).password.hash(password);
-    const student = await db.studentProfile.create({
+    const student = await authorizedAdminMutation(gate, tx => tx.studentProfile.create({
       data: {
         phone,
         user: {
@@ -69,10 +69,11 @@ async function postRoute(request: Request) {
       include: {
         user: { select: { id: true, name: true, email: true, banned: true } },
       },
-    });
+    }));
 
     return NextResponse.json({ student }, { status: 201 });
   } catch (error) {
+    if (error instanceof AdminSessionEnded) throw error;
     if (isUniqueViolation(error)) {
       return NextResponse.json(
         { error: 'A user with this email already exists.' },

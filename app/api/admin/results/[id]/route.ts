@@ -1,3 +1,4 @@
+import { authorizedAdminMutation, AdminSessionEnded } from '@/lib/admin/authorized-mutation';
 import { timeAdminMutation } from '@/lib/admin/mutation-timing';
 import { db } from '@/lib/db';
 import { requireAdmin } from '@/lib/admin/require-admin';
@@ -5,6 +6,19 @@ import { resultRevision } from '@/lib/admin/result-revision';
 import { lockStudentAccount } from '@/lib/student-account-lock';
 import { PRACTICE_TICKET_LIFETIME_MS } from '@/lib/dictation-practice-ticket';
 import { validDictationId } from '@/lib/dictation-catalog';
+
+export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const gate = await requireAdmin();
+  if (!gate.ok) return gate.response;
+  const { id } = await params;
+  if (!validDictationId(id)) return new Response(null, { status: 404 });
+  const result = await db.typingAttempt.findUnique({
+    where: { id }, select: { id: true, createdAt: true, submissionKey: true },
+  });
+  const headers = { 'Cache-Control': 'private, no-store' };
+  if (!result) return new Response(null, { status: 404, headers });
+  return Response.json({ revision: resultRevision(result) }, { headers });
+}
 
 async function deleteRoute(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const gate = await requireAdmin(request);
@@ -14,7 +28,7 @@ async function deleteRoute(request: Request, { params }: { params: Promise<{ id:
   if (!validDictationId(id) || !revision) return Response.json({ error: 'A result revision is required.' }, { status: 400 });
 
   try {
-    const outcome = await db.$transaction(async tx => {
+    const outcome = await authorizedAdminMutation(gate, async tx => {
       const target = await tx.typingAttempt.findUnique({
         where: { id }, select: { student: { select: { userId: true } } },
       });
@@ -47,7 +61,8 @@ async function deleteRoute(request: Request, { params }: { params: Promise<{ id:
       return Response.json({ error: 'A newer result replaced this one. Refresh the list before confirming again.' }, { status: 409 });
     }
     return new Response(null, { status: 204 });
-  } catch {
+  } catch (error) {
+    if (error instanceof AdminSessionEnded) throw error;
     return Response.json({ error: 'Deletion could not be confirmed. Check the result before trying again.' }, { status: 503 });
   }
 }

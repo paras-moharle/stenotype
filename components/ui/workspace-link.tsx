@@ -5,6 +5,8 @@ import { usePracticeDeparture } from '@/components/typing/practice-departure';
 import { useRouter } from 'next/navigation';
 import { forwardRef, useEffect, useRef, useTransition, type ComponentPropsWithoutRef } from 'react';
 
+export const workspaceNavigationEvent = 'stenotype:workspace-navigation';
+
 export function useWorkspaceNavigation(href: string) {
   const router = useRouter();
   const departure = usePracticeDeparture();
@@ -23,6 +25,7 @@ export function useWorkspaceNavigation(href: string) {
     const finish = departure ? departure.beginNavigation(href) : () => {};
     if (!finish) return;
     navigation.current = finish;
+    window.dispatchEvent(new Event(workspaceNavigationEvent));
     if (href.startsWith('/student/results/')) {
       performance.clearMarks('stenotype:result-open');
       performance.mark('stenotype:result-open');

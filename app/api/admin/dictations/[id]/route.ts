@@ -1,3 +1,4 @@
+import { authorizedAdminMutation } from '@/lib/admin/authorized-mutation';
 import { timeAdminMutation } from '@/lib/admin/mutation-timing';
 import { z } from 'zod';
 import { rejectStorageGrowth } from '@/lib/db-capacity';
@@ -89,7 +90,7 @@ async function putRoute(
   const newPublication = nextStatus === 'PUBLISHED' && (existing.status !== 'PUBLISHED' || recordingChanged);
   const previousPublication = newPublication ? null : existing.publishedAt;
   try {
-    const dictation = await db.$transaction(async (tx) => {
+    const dictation = await authorizedAdminMutation(gate, async (tx) => {
       const updated = await tx.dictation.update({
         where: { id, updatedAt: existing.updatedAt },
         data: {
@@ -157,7 +158,7 @@ async function deleteRoute(
   }
 
   try {
-    await db.dictation.delete({ where: { id } });
+    await authorizedAdminMutation(gate, tx => tx.dictation.delete({ where: { id } }));
   } catch (error) {
     if (isNotFoundError(error)) {
       return NextResponse.json(NOT_FOUND, { status: 404 });
@@ -184,7 +185,7 @@ async function postRoute(request: Request, { params }: { params: Promise<{ id: s
   const parsed = purgeSchema.safeParse(body.data);
   if (!parsed.success) return NextResponse.json({ error: 'Invalid deletion confirmation.' }, { status: 400 });
   const { id } = await params;
-  const result = await db.$transaction(async tx => {
+  const result = await authorizedAdminMutation(gate, async tx => {
     const [dictation] = await tx.$queryRaw<{ title: string }[]>`
       SELECT "title" FROM "Dictation" WHERE "id" = ${id} FOR UPDATE
     `;

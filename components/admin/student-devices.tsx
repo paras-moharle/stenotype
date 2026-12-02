@@ -18,22 +18,27 @@ export function StudentDevices({ studentId, onBindingsChanged }: {
   const [trail, setTrail] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
-  const [pending, setPending] = useState(false);
+  const [operation, setOperation] = useState<'page' | 'save' | null>(null);
+  const pending = operation !== null;
   const active = useRef(false);
 
-  const read = useCallback(async (signal?: AbortSignal, after?: string) => {
+  const read = useCallback(async (signal?: AbortSignal, after?: string): Promise<Registry> => {
     const url = after ? endpoint + '?' + new URLSearchParams({ after }) : endpoint;
     const result = await fetch(url, { cache: 'no-store', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000) });
     if (!result.ok) throw new Error('Could not load devices.');
-    const state: Registry = await result.json();
-    if (signal?.aborted) return;
+    return result.json();
+  }, [endpoint]);
+
+  function show(state: Registry) {
     setRegistry(state);
     setLimit(state.limit);
-  }, [endpoint]);
+  }
 
   useEffect(() => {
     const controller = new AbortController();
-    void read(controller.signal).catch(() => {
+    void read(controller.signal).then(state => {
+      if (!controller.signal.aborted) show(state);
+    }).catch(() => {
       if (!controller.signal.aborted) setError('Could not load devices. Close and reopen the section to try again.');
     });
     return () => controller.abort();
@@ -42,24 +47,24 @@ export function StudentDevices({ studentId, onBindingsChanged }: {
   async function page(next: string[]) {
     if (active.current) return;
     active.current = true;
-    setPending(true);
+    setOperation('page');
     setError('');
     setStatus('');
     try {
-      await read(undefined, next.at(-1));
+      show(await read(undefined, next.at(-1)));
       setTrail(next);
     } catch {
       setError('Could not load this page of devices. Retry or reopen the section.');
     } finally {
       active.current = false;
-      setPending(false);
+      setOperation(null);
     }
   }
 
   async function update(action: Action) {
     if (active.current) return;
     active.current = true;
-    setPending(true);
+    setOperation('save');
     setStatus('');
     setError('');
     try {
@@ -71,7 +76,7 @@ export function StudentDevices({ studentId, onBindingsChanged }: {
       if (!response.ok) {
         setError(data.error || 'Device settings could not be saved.');
         if (response.status === 404 || response.status === 409) {
-          await read();
+          show(await read());
           setTrail([]);
         }
         return;
@@ -84,16 +89,16 @@ export function StudentDevices({ studentId, onBindingsChanged }: {
       setStatus(action.action === 'limit' ? 'Device limit saved.' : action.action === 'remove' ? 'Device removed.' : 'Device registrations reset.');
     } catch {
       setError('Could not confirm the change. Review the current device settings before trying again.');
-      await read().then(() => setTrail([])).catch(() => undefined);
+      await read().then(state => { show(state); setTrail([]); }).catch(() => undefined);
     } finally {
       active.current = false;
-      setPending(false);
+      setOperation(null);
     }
   }
 
   return <section className="space-y-3 rounded-xl border border-border p-3" aria-label="Device settings">
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-    {pending || status ? <p role="status" className="text-sm">{pending ? 'Saving device settings…' : status}</p> : null}
+    {pending || status ? <p role="status" className="text-sm">{operation === 'page' ? 'Loading devices…' : operation === 'save' ? 'Saving device settings…' : status}</p> : null}
     {!registry && !error && <p role="status">Loading devices…</p>}
     {registry && <>
       <div className="flex flex-wrap items-end gap-2">

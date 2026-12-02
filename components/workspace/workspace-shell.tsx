@@ -28,6 +28,14 @@ export function WorkspaceShell({ children, role, pathname, contentClass }: {
 }) {
   const { user, signOut, signingOut, logoutError, sessionExpired, recheckSession, sessionCheck } = useAuth();
   const links = navigation[role];
+  const sessionMessage = {
+    idle: 'Your session changed. Copy your draft or sign in with the same account in another tab.',
+    pending: 'Checking your session…',
+    valid: 'Your session is active again.',
+    unavailable: 'The server could not verify your session. Your draft is still here. Try checking again.',
+    ended: 'Your session ended. Sign in with the same account before saving your draft.',
+    different: 'A different account is signed in. Copy your draft or sign in again with the original account.',
+  }[sessionCheck];
 
   return (
     <div className="min-h-dvh">
@@ -68,17 +76,18 @@ export function WorkspaceShell({ children, role, pathname, contentClass }: {
           )}
           {sessionExpired && (
             <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-foreground">
-              <span>Your session changed. Copy your draft or sign in with the same account in another tab.</span>
+              <span role="status">{sessionMessage}</span>
               <div className="flex flex-wrap gap-3">
                 <a href="/login" target="_blank" rel="noopener noreferrer" className="font-medium text-brand underline underline-offset-4">
                   Sign in (new tab)
                 </a>
                 <button type="button" disabled={sessionCheck === 'pending'} onClick={recheckSession} className="font-medium text-brand underline underline-offset-4">
-                  Check session
+                  {sessionCheck === 'pending' ? 'Checking…' : 'Check session'}
                 </button>
               </div>
             </div>
           )}
+          {!sessionExpired && sessionCheck === 'valid' && <p role="status" className="mb-4 text-sm">{sessionMessage}</p>}
           {children}
         </main>
       </div>

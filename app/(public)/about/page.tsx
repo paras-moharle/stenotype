@@ -28,7 +28,7 @@ export default function AboutPage() {
         <section className="panel p-5 sm:p-6">
           <Headphones className="mb-3 size-5 text-brand" aria-hidden />
           <h2 className="text-h2 font-semibold">Student dictations</h2>
-          <p className="my-3 max-w-prose text-muted-foreground">Student accounts give you access to published dictations, your results history, and the option to practise with your own text.</p>
+          <p className="my-3 max-w-prose text-muted-foreground">Student accounts give you access to published dictations, your latest saved result for each dictation, and the option to practise with your own text.</p>
           <Button asChild variant="outline"><Link href="/login" prefetch={false}>Student sign in</Link></Button>
         </section>
       </div>

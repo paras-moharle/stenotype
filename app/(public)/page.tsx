@@ -30,7 +30,7 @@ export default async function HomePage() {
           <p className="mb-1.5 text-xs sm:mb-3 sm:text-sm font-medium text-brand">Typing &amp; stenography practice</p>
           <h1 className="editorial-title max-sm:text-[clamp(1.9rem,7.9vw,2.75rem)] max-sm:leading-[1.03]">Build speed with <em className="sm:not-italic">precision.</em></h1>
         </div>
-        <p className="practice-note max-sm:text-sm max-sm:leading-snug">Practice with curated passages, custom text or dictations.</p>
+        <p className="practice-note max-sm:text-sm max-sm:leading-snug">Practise free with curated passages. Students can also choose custom text and dictations.</p>
       </div>
       <TypingClient variant="public" initialPassage={initialPassage} />
     </div>

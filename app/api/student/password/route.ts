@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { requireStudent } from '@/lib/api-guard';
 import { db } from '@/lib/db';
@@ -29,7 +30,7 @@ export async function POST(request: Request) {
     select: { id: true, password: true }, take: 2,
   });
   const credential = credentials.length === 1 ? credentials[0] : null;
-  const password = (await auth.$context).password;
+  const { password, authCookies } = await auth.$context;
   if (!credential?.password || !await password.verify({ hash: credential.password, password: parsed.data.currentPassword })) {
     return Response.json({ error: 'Current password is incorrect.' }, { status: 400 });
   }
@@ -50,5 +51,14 @@ export async function POST(request: Request) {
     return true;
   });
   if (!changed) return Response.json({ error: 'Your credentials or session changed. Sign in and try again.' }, { status: 409 });
-  return Response.json({ success: true }, { headers: { 'Cache-Control': 'no-store' } });
+  const response = NextResponse.json({ success: true }, { headers: { 'Cache-Control': 'no-store' } });
+  // The transaction already revoked all sessions. Expire the configured
+  // Better Auth cookies here, leaving the separate browser registration intact.
+  for (const { name, attributes } of [authCookies.sessionToken, authCookies.sessionData, authCookies.dontRememberToken]) {
+    response.cookies.set(name, '', {
+      path: attributes.path, domain: attributes.domain, secure: attributes.secure,
+      httpOnly: attributes.httpOnly, expires: new Date(0), maxAge: 0,
+    });
+  }
+  return response;
 }

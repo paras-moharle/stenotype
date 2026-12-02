@@ -1,3 +1,4 @@
+import { authorizedAdminMutation } from '@/lib/admin/authorized-mutation';
 import { timeAdminMutation } from '@/lib/admin/mutation-timing';
 import { readJson } from '@/lib/mutation-request';
 import { NextResponse } from 'next/server';
@@ -60,7 +61,7 @@ async function postRoute(
     // Ban and session revocation must succeed together: a banned user
     // with a live session still passes every page check that reads
     // only the session.
-    const updated = await db.$transaction(async (tx) => {
+    const updated = await authorizedAdminMutation(gate, async (tx) => {
       const user = await tx.user.update({
         where: { id },
         data: {

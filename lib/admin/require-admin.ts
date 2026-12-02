@@ -8,8 +8,10 @@ import { readSession } from '@/lib/auth';
 import { rejectCrossOriginMutation } from '@/lib/mutation-request';
 
 // Cookie caching is disabled, so the session user carries the current role.
+export type AuthorizedAdmin = { ok: true; userId: string; sessionId: string };
+
 export type AdminGate =
-  | { ok: true; userId: string }
+  | AuthorizedAdmin
   | { ok: false; response: Response };
 
 export async function requireAdmin(request?: Request): Promise<AdminGate> {
@@ -44,7 +46,7 @@ export async function requireAdmin(request?: Request): Promise<AdminGate> {
     };
   }
 
-  return { ok: true, userId: session.user.id };
+  return { ok: true, userId: session.user.id, sessionId: session.session.id };
 }
 
 

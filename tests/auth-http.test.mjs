@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { signInRequest } from './sign-in-request.mjs';
 import assert from 'node:assert/strict';
 import pg from 'pg';
 import { resultRevision } from '../lib/admin/result-revision.ts';
@@ -59,7 +60,7 @@ const jsonHeaders = {
 
 test('sign-out clears the cookie and kills the session', { skip }, async () => {
   // 1. Sign in.
-  const signIn = await fetch(`${base}/api/auth/sign-in/email`, {
+  const signIn = await signInRequest(`${base}/api/auth/sign-in/email`, {
     method: 'POST',
     headers: jsonHeaders,
     body: JSON.stringify({ email, password }),
@@ -184,8 +185,9 @@ test('local admin policy, provisioning and idempotent dictation history', {
   const chrome = 'Mozilla/5.0 (Windows NT 10.0) Chrome/140.0 Safari/537.36';
   const firefox = 'Mozilla/5.0 (X11; Linux x86_64; rv:131.0) Gecko/20100101 Firefox/131.0';
   async function signInResponse(email, password, device = email === process.env.SMOKE_EMAIL ? seedDeviceCookie : browserCookie, userAgent = chrome) {
-    const request = () => call('/api/auth/sign-in/email', {
-      method: 'POST', cookie: device, headers: { 'User-Agent': userAgent }, body: { email, password },
+    const request = () => signInRequest(`${base}/api/auth/sign-in/email`, {
+      method: 'POST', headers: { ...jsonHeaders, 'User-Agent': userAgent, ...(device && { Cookie: device }) },
+      body: JSON.stringify({ email, password }),
     });
     let response = await request();
     if (await waitForSignInWindow(response)) response = await request();
@@ -491,6 +493,8 @@ test('local admin policy, provisioning and idempotent dictation history', {
     method: 'POST', cookie: replacementCookie, body: { currentPassword: replacement, newPassword: finalPassword },
   });
   assert.equal(changedPassword.status, 200);
+  assert.ok(changedPassword.headers.getSetCookie().some(cookie => /session_token=;.*Max-Age=0/i.test(cookie)));
+  assert.equal(deviceCookie(changedPassword.headers), undefined, 'password change preserves the registered browser');
   assert.equal((await call('/api/student/attempts', { cookie: replacementCookie })).status, 401);
   assert.equal((await signInResponse(nextEmail, replacement)).status, 401);
   const finalCookie = await signIn(nextEmail, finalPassword);
@@ -662,6 +666,11 @@ test('local admin policy, provisioning and idempotent dictation history', {
 });
 
 test('concurrent local sign-ins leave one usable session', { skip: !localSuite ? 'requires a loopback URL and seeded student credentials' : false }, async () => {
+  const unregistered = await Promise.all([1, 2].map(() => fetch(`${base}/api/auth/sign-in/email`, {
+    method: 'POST', headers: jsonHeaders, body: JSON.stringify({ email, password }),
+  })));
+  assert.deepEqual(unregistered.map(response => response.status), [428, 428]);
+  assert.ok(unregistered.every(response => !cookieHeader(response.headers).includes('session_token=')));
   const requestPair = () => Promise.all([1, 2].map(() => fetch(`${base}/api/auth/sign-in/email`, {
     method: 'POST',
     headers: { ...jsonHeaders, ...(seedDeviceCookie && { Cookie: seedDeviceCookie }) },
@@ -680,4 +689,53 @@ test('concurrent local sign-ins leave one usable session', { skip: !localSuite ?
     return (await response.json())?.user;
   }));
   assert.equal(sessions.filter(Boolean).length, 1);
+});
+
+test('a queued device policy change rolls back after the administrator session is revoked', {
+  skip: !localSuite || !adminEmail || !adminPassword || process.env.STENO_DISPOSABLE_DB !== 'YES' ||
+    !process.env.STENO_INTEGRATION_DATABASE_URL ? 'requires loopback app, administrator and disposable database' : false,
+}, async () => {
+  const database = new URL(process.env.STENO_INTEGRATION_DATABASE_URL);
+  assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(database.hostname));
+  const admin = await signInRequest(`${base}/api/auth/sign-in/email`, {
+    method: 'POST', headers: jsonHeaders, body: JSON.stringify({ email: adminEmail, password: adminPassword }),
+  });
+  assert.equal(admin.status, 200);
+  const cookie = cookieHeader(admin.headers);
+  const fixture = new pg.Client({ connectionString: database.href });
+  await fixture.connect();
+  try {
+    const { rows: [student] } = await fixture.query(`
+      SELECT p.id,p."userId",p."deviceLimit" FROM "StudentProfile" p JOIN "user" u ON u.id=p."userId"
+      WHERE u.email=$1
+    `, [email]);
+    assert.ok(student);
+    await fixture.query('BEGIN');
+    await fixture.query('SELECT id FROM "user" WHERE id=$1 FOR UPDATE', [student.userId]);
+    const mutation = fetch(`${base}/api/admin/students/${student.id}/devices`, {
+      method: 'POST', headers: { ...jsonHeaders, cookie },
+      body: JSON.stringify({ action: 'limit', limit: student.deviceLimit === 3 ? 4 : 3, expectedLimit: student.deviceLimit }),
+    });
+    try {
+      let waiting = false;
+      for (let attempt = 0; attempt < 60 && !waiting; attempt++) {
+        await fixture.query('SELECT pg_stat_clear_snapshot()');
+        const result = await fixture.query(`SELECT EXISTS (
+          SELECT FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND query LIKE '%FOR UPDATE%'
+        ) AS waiting`, [fixture.processID]);
+        waiting = result.rows[0].waiting;
+        if (!waiting) await delay(25);
+      }
+      assert.ok(waiting, 'request passed its initial authorization and waited on the target account');
+      const logout = await fetch(`${base}/api/auth/sign-out`, { method: 'POST', headers: { ...jsonHeaders, cookie }, body: '{}' });
+      assert.equal(logout.status, 200);
+    } finally {
+      await fixture.query('ROLLBACK');
+    }
+    assert.equal((await mutation).status, 401);
+    const { rows: [after] } = await fixture.query('SELECT "deviceLimit" FROM "StudentProfile" WHERE id=$1', [student.id]);
+    assert.equal(after.deviceLimit, student.deviceLimit, 'revoked request left device policy unchanged');
+  } finally {
+    await fixture.end();
+  }
 });

@@ -1,4 +1,5 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { signInRequest } from './sign-in-request.mjs';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -55,6 +56,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function launchChrome() {
   const port = 9300 + Math.floor(Math.random() * 500);
+  const profile = await mkdtemp(join(tmpdir(), 'stenotype-test-chromium-'));
   const proc = spawn(
     CHROME,
     [
@@ -64,12 +66,14 @@ async function launchChrome() {
       '--hide-scrollbars',
       '--disable-dev-shm-usage',
       `--remote-debugging-port=${port}`,
+      `--user-data-dir=${profile}`,
       '--window-size=1440,900',
       'about:blank',
     ],
     { stdio: 'ignore' }
   );
 
+  proc.once('exit', () => void rm(profile, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined));
   const base = `http://127.0.0.1:${port}`;
   for (let attempt = 0; attempt < 100; attempt += 1) {
     try {
@@ -315,7 +319,7 @@ test('long custom input keeps the caret and correction responsive while the work
   skip: skip || (!localStudent && 'requires local URL and seeded student credentials'),
 }, async (t) => {
   const origin = new URL(URL_UNDER_TEST).origin;
-  const auth = await fetch(`${origin}/api/auth/sign-in/email`, {
+  const auth = await signInRequest(`${origin}/api/auth/sign-in/email`, {
     method: 'POST',
     headers: { Origin: origin, 'Content-Type': 'application/json', ...(studentDeviceCookie && { Cookie: studentDeviceCookie }) },
     body: JSON.stringify({ email: process.env.SMOKE_EMAIL, password: process.env.SMOKE_PASSWORD }),
@@ -401,7 +405,7 @@ test('authenticated catalog actions load the exact dictation, leaving the active
   const origin = new URL(URL_UNDER_TEST).origin;
   const headers = { Origin: origin, 'Content-Type': 'application/json' };
   const signIn = async (email, password) => {
-    const response = await fetch(`${origin}/api/auth/sign-in/email`, {
+    const response = await signInRequest(`${origin}/api/auth/sign-in/email`, {
       method: 'POST', headers, body: JSON.stringify({ email, password }),
     });
     assert.equal(response.status, 200);
@@ -435,12 +439,39 @@ test('authenticated catalog actions load the exact dictation, leaving the active
   await cdp.send('Network.enable');
   await cdp.send('Page.navigate', { url: origin + '/login' });
   await cdp.waitFor("location.pathname === '/login'");
+  const authDebugger = new URL(page.webSocketDebuggerUrl.replace(/^ws:/, 'http:')).origin;
+  await cdp.send('Runtime.evaluate', { expression: "window.open('/', '_blank')", userGesture: true });
+  let guestTab;
+  for (let attempt = 0; attempt < 40 && !guestTab; attempt++) {
+    const tabs = await fetch(authDebugger + '/json/list').then(response => response.json());
+    guestTab = tabs.find(tab => tab.type === 'page' && tab.id !== page.id && tab.url === origin + '/');
+    if (!guestTab) await sleep(50);
+  }
+  assert.ok(guestTab, 'sign-in page opened a same-profile guest tab');
+  const guest = connect(guestTab.webSocketDebuggerUrl, {});
+  t.after(() => guest.ws.close());
+  await guest.ready;
+  await guest.send('Page.enable');
+  await waitForTyping(guest, '/');
+  const guestDraft = 'An unfinished guest draft.';
+  await guest.focus("document.querySelector('[data-typing-input]')");
+  await guest.send('Input.insertText', { text: guestDraft });
+  await guest.waitFor(`document.querySelector('[data-typing-input]').value === ${JSON.stringify(guestDraft)}`);
   await cdp.focus("document.querySelector('#email')");
   await cdp.send('Input.insertText', { text: process.env.SMOKE_EMAIL });
   await cdp.focus("document.querySelector('#password')");
   await cdp.send('Input.insertText', { text: process.env.SMOKE_PASSWORD });
   await cdp.click("document.querySelector('form button[type=submit]')");
   await cdp.waitFor("location.pathname === '/student/dashboard' && !!document.querySelector('h1')");
+  await guest.waitFor("document.body.textContent.includes('You signed in in another tab')");
+  await guest.evaluate('window.confirm = () => false');
+  await guest.click("Array.from(document.querySelectorAll('a')).find(link => link.textContent.trim() === 'Open workspace')");
+  assert.equal(await guest.evaluate('location.pathname'), '/');
+  assert.equal(await guest.evaluate("document.querySelector('[data-typing-input]').value"), guestDraft);
+  await guest.evaluate('window.confirm = () => true');
+  await guest.click("Array.from(document.querySelectorAll('a')).find(link => link.textContent.trim() === 'Open workspace')");
+  await guest.waitFor("location.pathname === '/student/dashboard'");
+  await cdp.send('Page.bringToFront');
   const catalog = `${origin}/student/dictations?q=${encodeURIComponent(title)}`;
   await cdp.send('Page.navigate', { url: catalog });
   const row = `Array.from(document.querySelectorAll('li')).find(item => item.querySelector('h2')?.textContent === ${JSON.stringify(title)})`;
@@ -455,6 +486,25 @@ test('authenticated catalog actions load the exact dictation, leaving the active
   await cdp.waitFor(`document.querySelector('dialog[open]')?.textContent.includes(${JSON.stringify(transcript)})`);
   await cdp.click("Array.from(document.querySelectorAll('dialog[open] button')).find(button => button.textContent.trim() === 'Close')");
   await cdp.waitFor("!document.querySelector('dialog[open]')");
+  // A pending sidebar destination must win over a search whose debounce
+  // would otherwise fire while the old catalog is still mounted.
+  await cdp.evaluate(`window.filterRequests = [];
+    window.previousFetch = window.fetch;
+    window.fetch = (request, options) => {
+      const url = new URL(request instanceof Request ? request.url : request, location.href);
+      if (url.pathname === '/student/dictations' && url.searchParams.get('q') === 'Obsolete search') window.filterRequests.push(url.pathname);
+      if (url.pathname === '/student/profile') return new Promise(resolve => setTimeout(() => resolve(window.previousFetch(request, options)), 700));
+      return window.previousFetch(request, options);
+    }; true`);
+  await cdp.focus("document.querySelector('input[type=search]')");
+  await cdp.evaluate("document.querySelector('input[type=search]').select()");
+  await cdp.send('Input.insertText', { text: 'Obsolete search' });
+  await cdp.click(`document.querySelector('nav a[href="/student/profile"]')`);
+  await cdp.waitFor("location.pathname === '/student/profile' && document.querySelector('main h1')?.textContent === 'My profile'");
+  assert.deepEqual(await cdp.evaluate('window.filterRequests'), []);
+  await cdp.evaluate('window.fetch = window.previousFetch');
+  await cdp.send('Page.navigate', { url: catalog });
+  await cdp.waitFor(`!!(${row})`);
   await cdp.click(`(${practice})`);
   await cdp.waitFor(`location.pathname === '/student/typing' && document.querySelector('[aria-label="Selected dictation"] h2')?.textContent === ${JSON.stringify(title)}`);
   assert.equal(await cdp.evaluate("new URL(location.href).searchParams.get('dictationId')"), dictation.id);
@@ -534,13 +584,13 @@ test('authenticated catalog actions load the exact dictation, leaving the active
       ? Promise.resolve(Response.json(null)) : window.originalFetch(request, options);
     Date.now = () => window.realNow() + 5 * 3600000;
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control' })); true`);
-  await cdp.waitFor("document.querySelector('[role=alert]')?.textContent.includes('Your session changed')");
+  await cdp.waitFor("document.querySelector('[role=alert]')?.textContent.includes('Your session ended')");
   assert.equal(await cdp.evaluate('Boolean(window.unexpectedPrompt)'), false);
   assert.equal(await cdp.evaluate("document.querySelector('[data-typing-input]').value"), typed);
   assert.equal(await cdp.evaluate(`document.querySelector('textarea[aria-label="Your unsaved transcription"]').value`), typed);
   await cdp.evaluate('window.fetch = window.originalFetch; Date.now = window.realNow');
   await cdp.click("Array.from(document.querySelectorAll('button')).find(button => button.textContent.trim() === 'Check session')");
-  await cdp.waitFor("!document.querySelector('[role=alert]')?.textContent.includes('Your session changed')");
+  await cdp.waitFor("document.body.textContent.includes('Your session is active again.')");
   assert.equal(await cdp.evaluate("document.querySelector('[data-typing-input]').value"), typed);
 
   const signOut = "document.querySelector('button[aria-label=\"Sign out\"]')";
@@ -565,8 +615,26 @@ test('authenticated catalog actions load the exact dictation, leaving the active
   const deleteButton = "Array.from(document.querySelectorAll('main button')).find(button => button.textContent.trim() === 'Delete result')";
   await adminCdp.click(deleteButton);
   await adminCdp.waitFor(`document.querySelector('dialog[open]')?.textContent.includes(${JSON.stringify(title)})`);
-  await adminCdp.click("Array.from(document.querySelectorAll('dialog[open] button')).find(button => button.textContent.trim() === 'Delete result')");
+  await adminCdp.evaluate(`window.originalDeleteFetch = window.fetch;
+    window.fetch = (request, options) => options?.method === 'DELETE'
+      ? Promise.resolve(Response.json({ error: 'Indeterminate deletion' }, { status: 503 }))
+      : window.originalDeleteFetch(request, options); true`);
+  const confirmDelete = "Array.from(document.querySelectorAll('dialog[open] button')).find(button => button.textContent.trim() === 'Delete result')";
+  await adminCdp.click(confirmDelete);
+  await adminCdp.click("Array.from(document.querySelectorAll('dialog[open] button')).find(button => button.textContent.trim() === 'Check results list')");
+  await adminCdp.waitFor("document.querySelector('dialog[open]').textContent.includes('The result still exists')");
+  await adminCdp.evaluate('window.fetch = window.originalDeleteFetch');
+  await adminCdp.click(confirmDelete);
   await adminCdp.waitFor("document.body.textContent.includes('No results match this view.')");
+
+  const resultFilter = "document.querySelector('input[aria-label=\"Search student or dictation\"]')";
+  await adminCdp.focus(resultFilter);
+  await adminCdp.evaluate(`(${resultFilter}).select()`);
+  await adminCdp.send('Input.insertText', { text: 'New filter' });
+  await adminCdp.click("Array.from(document.querySelectorAll('form button')).find(button => button.textContent.trim() === 'Apply filters')");
+  await adminCdp.waitFor("new URLSearchParams(location.search).get('q') === 'New filter'");
+  await adminCdp.evaluate('history.back()');
+  await adminCdp.waitFor(`new URLSearchParams(location.search).get('q') === ${JSON.stringify(title)} && (${resultFilter})?.value === ${JSON.stringify(title)}`);
   saved = false;
 });
 
@@ -1049,7 +1117,7 @@ test('custom practice preserves the applied passage when a draft is cancelled or
   await browser.send('Page.enable');
   await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   const origin = new URL(URL_UNDER_TEST).origin;
-  const auth = await fetch(origin + '/api/auth/sign-in/email', {
+  const auth = await signInRequest(origin + '/api/auth/sign-in/email', {
     method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json', ...(studentDeviceCookie && { Cookie: studentDeviceCookie }) },
     body: JSON.stringify({ email: process.env.SMOKE_EMAIL, password: process.env.SMOKE_PASSWORD }),
   });
@@ -1132,7 +1200,7 @@ test('admin filters and action popovers support keyboard and narrow viewports', 
 }, async (t) => {
   const origin = new URL(URL_UNDER_TEST).origin;
   const headers = { Origin: origin, 'Content-Type': 'application/json' };
-  const signedIn = await fetch(origin + '/api/auth/sign-in/email', {
+  const signedIn = await signInRequest(origin + '/api/auth/sign-in/email', {
     method: 'POST', headers,
     body: JSON.stringify({ email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD }),
   });

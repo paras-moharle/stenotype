@@ -1,3 +1,4 @@
+import { signInRequest } from './sign-in-request.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -9,7 +10,7 @@ test('restricted database capacity blocks growth while sign-in and logout work',
   skip: enabled ? false : 'requires a second loopback server configured at 80% and test admin credentials',
 }, async () => {
   const headers = { Origin: new URL(url).origin, 'Content-Type': 'application/json' };
-  const signIn = await fetch(url + '/api/auth/sign-in/email', {
+  const signIn = await signInRequest(url + '/api/auth/sign-in/email', {
     method: 'POST', headers,
     body: JSON.stringify({ email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD }),
   });
