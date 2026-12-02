@@ -1,4 +1,4 @@
 'use client';
 
-export { AuthProvider, useAuth, type AppUser } from './auth-provider';
+export { AuthProvider, useAuth, useOptionalAuth, type AppUser } from './auth-provider';
 

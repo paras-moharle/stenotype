@@ -1,3 +1,7 @@
+## Permanent project directory
+
+Use `/home/paras/Downloads/stenotype-fixes` for all StenoType work. Before editing, verify the Git root and branch. Use the checked-in development preflight and disposable database configuration. Create another project copy or worktree only with explicit approval.
+
 <!-- BEGIN:nextjs-agent-rules -->
 
 ## This is NOT the Next.js you know

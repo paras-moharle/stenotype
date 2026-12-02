@@ -36,6 +36,14 @@ pnpm exec prisma migrate deploy
 if [[ "$mode" == mandatory ]]; then pnpm db:check-sync; fi
 # Frozen installation has already run postinstall, including Prisma generation.
 pnpm exec next build
+node -e '
+  const assert = require("node:assert/strict")
+  const fs = require("node:fs")
+  const dir = process.env.STENO_CI_DIST_DIR || ".next"
+  const { routes } = JSON.parse(fs.readFileSync(dir + "/prerender-manifest.json", "utf8"))
+  assert.equal(routes["/"]?.initialRevalidateSeconds, 60)
+  for (const path of ["/about", "/typing"]) assert.equal(routes[path]?.initialRevalidateSeconds, false)
+'
 pnpm db:seed
 
 server_pid=
@@ -79,9 +87,9 @@ if [[ "$mode" == extended ]]; then
   exit
 fi
 
-run_required database 3 tests/db-integration.test.mjs
+run_required database 6 tests/db-integration.test.mjs
 start_server "$port"
-run_required authentication 3 tests/auth-http.test.mjs
+run_required authentication 4 tests/auth-http.test.mjs
 # A new app process resets the process-local login quota between distinct suites.
 stop_server
 start_server "$port"

@@ -58,25 +58,26 @@ export function AdminDictationsClient({ initial }: { initial: AdminListSeed<Dict
   const [form, setForm] = useState<FormState>(blankForm);
   const [error, setError] = useState<string | null>(null);
   const [originalForm, setOriginalForm] = useState<FormState>(blankForm);
-  const [saving, setSaving] = useState(false);
+  const [mutation, setMutation] = useState<{ id: string | null; message: string } | null>(null);
+  const saving = mutation !== null;
   const active = useRef(false);
   const creationKey = useRef<string | null>(null);
   const [purge, setPurge] = useState<{ id: string; title: string; _count: { typingAttempts: number } } | null>(null);
   const [confirmTitle, setConfirmTitle] = useState('');
 
-  function beginMutation() {
-    if (active.current || list.refreshing) return false;
+  function beginMutation(message: string, id: string | null = null) {
+    if (active.current) return false;
     active.current = true;
-    setSaving(true);
+    setMutation({ id, message });
     setError(null);
     setToast(null);
     return true;
   }
   function finishMutation() {
     active.current = false;
-    setSaving(false);
+    setMutation(null);
   }
-  const [deleting, setDeleting] = useState<string | null>(null);
+
   function dismissEditor() {
     if (saving) return;
     if (JSON.stringify(originalForm) !== JSON.stringify(form) && !window.confirm('Discard unsaved changes?')) return;
@@ -87,7 +88,7 @@ export function AdminDictationsClient({ initial }: { initial: AdminListSeed<Dict
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!beginMutation()) return;
+    if (!beginMutation(editingId ? 'Saving dictation…' : 'Creating dictation…', editingId)) return;
 
     try {
       const url = editingId
@@ -133,7 +134,7 @@ export function AdminDictationsClient({ initial }: { initial: AdminListSeed<Dict
 
   const [loadingEdit, setLoadingEdit] = useState(false);
   const handleEdit = async (dictation: Dictation) => {
-    if (loadingEdit) return;
+    if (active.current || loadingEdit) return;
     setLoadingEdit(true);
     setError(null);
     try {
@@ -160,10 +161,9 @@ export function AdminDictationsClient({ initial }: { initial: AdminListSeed<Dict
   };
 
   const handleDelete = async (dictation: Dictation) => {
-    if (deleting || saving || !confirm(`Permanently delete “${dictation.title}”? 0 saved results will be removed.`)) return;
+    if (active.current || !confirm(`Permanently delete “${dictation.title}”? 0 saved results will be removed.`)) return;
 
-    if (!beginMutation()) return;
-    setDeleting(dictation.id);
+    if (!beginMutation('Deleting dictation…', dictation.id)) return;
     try {
       const res = await fetch(`/api/admin/dictations/${dictation.id}`, {
         signal: AbortSignal.timeout(30_000),
@@ -176,7 +176,7 @@ export function AdminDictationsClient({ initial }: { initial: AdminListSeed<Dict
       }
 
       setToast(`${dictation.title} deleted.`);
-      list.reload();
+      list.removeConfirmed(row => row.id === dictation.id);
     } catch (err) {
       if (err instanceof DOMException || err instanceof TypeError) {
         setError('The request ended before the server outcome was confirmed. Check the refreshed list before trying again.');
@@ -186,13 +186,14 @@ export function AdminDictationsClient({ initial }: { initial: AdminListSeed<Dict
       setError(
         err instanceof Error ? err.message : 'Failed to delete dictation'
       );
-    } finally { setDeleting(null); finishMutation(); }
+    } finally { finishMutation(); }
   };
 
   const changePublication = async (item: Dictation, status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED') => {
     const action = status === 'DRAFT' ? 'Unpublish' : status === 'ARCHIVED' ? 'Archive' : 'Publish';
     if (active.current || !window.confirm(`${action} “${item.title}”? Saved results will be retained.`)) return;
-    if (!beginMutation()) return;
+    const progress = status === 'DRAFT' ? 'Unpublishing…' : status === 'ARCHIVED' ? 'Archiving…' : 'Publishing…';
+    if (!beginMutation(progress, item.id)) return;
     try {
       const response = await fetch(`/api/admin/dictations/${item.id}`, {
         signal: AbortSignal.timeout(30_000),
@@ -212,25 +213,15 @@ export function AdminDictationsClient({ initial }: { initial: AdminListSeed<Dict
     } finally { finishMutation(); }
   };
 
-  const openPurge = async (item: Dictation) => {
-    if (!beginMutation()) return;
-    try {
-      const response = await fetch(`/api/admin/dictations/${item.id}`, { cache: 'no-store', signal: AbortSignal.timeout(15_000) });
-      if (!response.ok) throw new Error('Could not read the current result count.');
-      setPurge((await response.json()).dictation);
-      setConfirmTitle('');
-    } catch (failure) {
-      if (failure instanceof DOMException || failure instanceof TypeError) {
-        setError('The request ended before the server outcome was confirmed. Check the refreshed list before trying again.');
-        list.reload();
-        return;
-      }
-      setError(failure instanceof Error ? failure.message : 'Could not prepare deletion.');
-    } finally { finishMutation(); }
+  const openPurge = (item: Dictation) => {
+    if (active.current) return;
+    // The mutation checks both title and count inside its transaction.
+    setPurge(item);
+    setConfirmTitle('');
   };
 
   const purgeDictation = async () => {
-    if (!purge || confirmTitle !== purge.title || !beginMutation()) return;
+    if (!purge || confirmTitle !== purge.title || !beginMutation('Deleting dictation and results…', purge.id)) return;
     try {
       const response = await fetch(`/api/admin/dictations/${purge.id}`, {
         signal: AbortSignal.timeout(30_000),
@@ -238,10 +229,16 @@ export function AdminDictationsClient({ initial }: { initial: AdminListSeed<Dict
         body: JSON.stringify({ confirmTitle, expectedResults: purge._count.typingAttempts }),
       });
       const data = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(data?.error ?? 'Deletion could not be confirmed.');
+      if (!response.ok) {
+        if ([404, 409].includes(response.status) || response.status >= 500) {
+          setPurge(null);
+          list.reload();
+        }
+        throw new Error(data?.error ?? 'Deletion could not be confirmed.');
+      }
       setToast(`${purge.title} and ${data.deletedResults} saved results deleted.`);
+      list.removeConfirmed(row => row.id === purge.id);
       setPurge(null);
-      list.reload();
     } catch (failure) {
       if (failure instanceof DOMException || failure instanceof TypeError) {
         setError('The request ended before the server outcome was confirmed. Check the refreshed list before trying again.');
@@ -260,6 +257,7 @@ export function AdminDictationsClient({ initial }: { initial: AdminListSeed<Dict
       render: (d: Dictation) => (
         <div>
           <div className="font-medium [overflow-wrap:anywhere]">{d.title}</div>
+          {mutation?.id === d.id && <p role="status" className="mt-1 text-xs text-muted-foreground">{mutation.message}</p>}
           <div className="mt-1 text-xs capitalize text-muted-foreground sm:hidden">
             {d.category.toLowerCase()} · {d.status.toLowerCase()}
           </div>
@@ -298,14 +296,14 @@ export function AdminDictationsClient({ initial }: { initial: AdminListSeed<Dict
           <Button
             size="icon"
             variant="outline"
-            disabled={loadingEdit}
+            disabled={saving || loadingEdit}
             onClick={() => handleEdit(d)}
             aria-label={`Edit ${d.title}`}
             title="Edit"
           >
             <Pencil className="h-4 w-4" />
           </Button>
-          <AdminRowActions label={`More actions for ${d.title}`} disabled={Boolean(deleting) || saving || loadingEdit}>
+          <AdminRowActions label={`More actions for ${d.title}`} disabled={saving || loadingEdit}>
             {youtube && <a href={youtube} target="_blank" rel="noopener noreferrer">Open on YouTube</a>}
             {d.status === 'PUBLISHED'
               ? <button type="button" onClick={() => changePublication(d, 'DRAFT')}>Unpublish</button>

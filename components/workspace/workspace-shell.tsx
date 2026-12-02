@@ -1,6 +1,6 @@
 'use client';
 
-import Link from 'next/link';
+import { WorkspaceLink as Link } from '@/components/ui/workspace-link';
 import { Activity, BookOpen, Library, Keyboard, LayoutDashboard, LogOut, User, Users } from 'lucide-react';
 import { Logo } from '@/components/site/logo';
 import { ThemeSwitch } from '@/components/ui/theme-switch';
@@ -26,15 +26,23 @@ const navigation = {
 export function WorkspaceShell({ children, role, pathname, contentClass }: {
   children: React.ReactNode; role: 'student' | 'admin'; pathname: string; contentClass: string;
 }) {
-  const { user, signOut, signingOut } = useAuth();
+  const { user, signOut, signingOut, logoutError, sessionExpired, recheckSession, sessionCheck } = useAuth();
   const links = navigation[role];
+  const sessionMessage = {
+    idle: 'Your session changed. Copy your draft or sign in with the same account in another tab.',
+    pending: 'Checking your session…',
+    valid: 'Your session is active again.',
+    unavailable: 'The server could not verify your session. Your draft is still here. Try checking again.',
+    ended: 'Your session ended. Sign in with the same account before saving your draft.',
+    different: 'A different account is signed in. Copy your draft or sign in again with the original account.',
+  }[sessionCheck];
 
   return (
     <div className="min-h-dvh">
       <header className="sticky top-0 z-40 border-b border-border bg-surface">
         <div className="flex min-h-16 items-center justify-between gap-2 px-4 md:px-6">
           <div className="flex min-w-0 items-center gap-3">
-            <Logo size="sm" />
+            <Logo href={links[0].href} size="sm" />
             <span className="hidden border-l border-border pl-3 text-sm text-muted-foreground sm:inline">
               {role === 'admin' ? 'Administration' : 'Student workspace'}
             </span>
@@ -42,7 +50,7 @@ export function WorkspaceShell({ children, role, pathname, contentClass }: {
           <div className="flex shrink-0 items-center gap-1">
             <span className="hidden max-w-40 truncate px-2 text-sm text-muted-foreground sm:inline" title={user?.name}>{user?.name}</span>
             <ThemeSwitch />
-            <button type="button" onClick={signOut} className="shell-nav-link size-11 justify-center p-0" disabled={signingOut} aria-label={signingOut ? 'Signing out…' : 'Sign out'} title="Sign out">
+            <button type="button" onClick={signOut} className="shell-nav-link size-11 justify-center p-0" disabled={signingOut || sessionExpired} aria-label={signingOut ? 'Signing out…' : 'Sign out'} title="Sign out">
               {signingOut ? <span role="status" className="text-xs">Wait…</span> : <LogOut className="size-4" aria-hidden />}
             </button>
           </div>
@@ -53,14 +61,35 @@ export function WorkspaceShell({ children, role, pathname, contentClass }: {
           className="grid grid-cols-5 gap-1 border-b border-border bg-surface p-1.5 md:sticky md:top-16 md:flex md:h-[calc(100dvh-4rem)] md:flex-col md:self-start md:border-r md:border-b-0 md:p-2 xl:p-4">
           {links.map(({ href, label, icon: Icon }) => (
             <Link key={href} href={href} prefetch={false} title={label} aria-label={label}
-              aria-current={pathname === href ? 'page' : undefined}
+              aria-current={(pathname === href || (href !== '/admin' && pathname.startsWith(href + '/'))) ? 'page' : undefined}
               className="shell-nav-link min-w-0 justify-center gap-1 px-1 py-2 text-center text-[.69rem] max-md:flex-col xl:justify-start xl:gap-3 xl:px-3 xl:text-left xl:text-sm">
               <Icon className="size-4 shrink-0" aria-hidden />
               <span className="min-w-0 truncate md:hidden xl:inline">{label}</span>
             </Link>
           ))}
         </nav>
-        <main id="main-content" tabIndex={-1} className={contentClass}>{children}</main>
+        <main id="main-content" tabIndex={-1} className={contentClass}>
+          {logoutError && (
+            <div role="alert" className="mb-4 rounded-2xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+              {logoutError}
+            </div>
+          )}
+          {sessionExpired && (
+            <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-foreground">
+              <span role="status">{sessionMessage}</span>
+              <div className="flex flex-wrap gap-3">
+                <a href="/login" target="_blank" rel="noopener noreferrer" className="font-medium text-brand underline underline-offset-4">
+                  Sign in (new tab)
+                </a>
+                <button type="button" disabled={sessionCheck === 'pending'} onClick={recheckSession} className="font-medium text-brand underline underline-offset-4">
+                  {sessionCheck === 'pending' ? 'Checking…' : 'Check session'}
+                </button>
+              </div>
+            </div>
+          )}
+          {!sessionExpired && sessionCheck === 'valid' && <p role="status" className="mb-4 text-sm">{sessionMessage}</p>}
+          {children}
+        </main>
       </div>
     </div>
   );

@@ -3,6 +3,7 @@
 import { useEffect, useOptimistic, useRef, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { catalogCategories } from '@/lib/dictation-catalog';
+import { workspaceNavigationEvent } from '@/components/ui/workspace-link';
 import { ChoiceMenu } from '@/components/ui/choice-menu';
 
 const categoryOptions = [
@@ -30,9 +31,11 @@ export function DictationFilters({ q, category, sort }: Filters) {
       timer.current = null;
     };
     window.addEventListener('popstate', cancel);
+    window.addEventListener(workspaceNavigationEvent, cancel);
     return () => {
       cancel();
       window.removeEventListener('popstate', cancel);
+      window.removeEventListener(workspaceNavigationEvent, cancel);
     };
   }, []);
 

@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { ScoreResult } from '@/lib/typing/scoring';
+import type { PracticeTicket } from '@/lib/typing/attempt';
 
 type RecordedScore = Pick<ScoreResult, 'accuracy' | 'completion' | 'netWpm' | 'rawWpm' | 'scored' | 'words' | 'punctuation'>;
 type RecordedAttempt = { attemptId: string; reference: string; score: RecordedScore };
-export type PracticeTicket = { submissionKey: string; practiceTicket: string };
 type Submission = PracticeTicket & { passageId: string; typed: string; elapsedMs: number };
 type Settlement = {
   submission: Submission;
@@ -35,7 +35,7 @@ export function useDictationSubmission(submission: Submission | null) {
           setSettled({
             submission: attempt, retry,
             error: response.status === 401 ? 'Your session expired. Sign in in another tab, then retry here.' : payload?.error ?? 'Could not score this attempt.',
-            revisionUnavailable: payload?.code === 'PRACTICE_UNAVAILABLE' || payload?.code === 'PRACTICE_SUPERSEDED',
+            revisionUnavailable: ['PRACTICE_UNAVAILABLE', 'PRACTICE_SUPERSEDED', 'PRACTICE_SUBMISSION_CONFLICT'].includes(payload?.code),
           });
           return;
         }

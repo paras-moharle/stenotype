@@ -1,4 +1,5 @@
 import './globals.css';
+import { PracticeDepartureProvider } from '@/components/typing/practice-departure';
 import type { Metadata, Viewport } from 'next';
 // Static and deterministic. Runs before paint without personalizing the HTML.
 const themeBootstrap = `try { const theme = localStorage.getItem("stenotype-theme"); if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme; } catch {}`;
@@ -38,7 +39,7 @@ export default function RootLayout({
       <head><script dangerouslySetInnerHTML={{ __html: themeBootstrap }} /></head>
       <body className="font-sans antialiased">
         <a href="#main-content" className="skip-link">Skip to content</a>
-        <div className="flex min-h-screen flex-col">{children}</div>
+        <div className="flex min-h-screen flex-col"><PracticeDepartureProvider>{children}</PracticeDepartureProvider></div>
       </body>
     </html>
   );

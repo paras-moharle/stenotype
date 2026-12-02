@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { align, type AlignmentResult } from '@/lib/typing/scoring';
 
-type Input = { reference: string; typed: string };
+type Input = { reference: string; typed: string; attemptId: number };
 type Answer = { alignment?: AlignmentResult; error?: 'budget' | 'worker' };
 
 function compute(input: Input): Answer {
@@ -13,12 +13,13 @@ function compute(input: Input): Answer {
   }
 }
 
-export function useTypingAlignment(reference: string, typed: string, enabled: boolean, finished: boolean) {
-  const input = useMemo(() => enabled && reference ? { reference, typed } : null, [enabled, reference, typed]);
+export function useTypingAlignment(reference: string, typed: string, enabled: boolean, finished: boolean, attemptId = 0) {
+  const input = useMemo(() => enabled && reference ? { reference, typed, attemptId } : null, [enabled, reference, typed, attemptId]);
   const offload = Boolean(input && reference.length * typed.length > 300_000);
   const immediate = useMemo(() => input && !offload ? compute(input) : undefined, [input, offload]);
   const [answer, setAnswer] = useState<{ input: Input; answer: Answer }>();
-  const [unavailable, setUnavailable] = useState(false);
+  const [failedAttempt, setFailedAttempt] = useState<number>();
+  const unavailable = failedAttempt === attemptId;
   const [generation, setGeneration] = useState(0);
   const enqueue = useRef<((input: Input | null) => void) | null>(null);
 
@@ -28,20 +29,22 @@ export function useTypingAlignment(reference: string, typed: string, enabled: bo
     try {
       worker = new Worker(new URL('./alignment.worker.ts', import.meta.url));
     } catch {
-      const timer = setTimeout(() => setUnavailable(true), 0);
+      const timer = setTimeout(() => setFailedAttempt(attemptId), 0);
       return () => clearTimeout(timer);
     }
 
+    let disposed = false;
     let active: { id: number; input: Input } | null = null;
     let latest: Input | null = null;
     let id = 0;
     let watchdog: ReturnType<typeof setTimeout> | undefined;
     const fail = () => {
+      if (disposed) return;
       clearTimeout(watchdog);
-      setUnavailable(true);
+      setFailedAttempt(attemptId);
     };
     const pump = () => {
-      if (active || !latest) return;
+      if (disposed || active || !latest) return;
       active = { id: ++id, input: latest };
       latest = null;
       try {
@@ -58,7 +61,7 @@ export function useTypingAlignment(reference: string, typed: string, enabled: bo
       pump();
     };
     worker.onmessage = ({ data }: MessageEvent<Answer & { id: number }>) => {
-      if (!active || active.id !== data.id) return;
+      if (disposed || !active || active.id !== data.id) return;
       clearTimeout(watchdog);
       setAnswer({ input: active.input, answer: data });
       active = null;
@@ -67,18 +70,19 @@ export function useTypingAlignment(reference: string, typed: string, enabled: bo
     worker.onerror = fail;
     worker.onmessageerror = fail;
     return () => {
+      disposed = true;
       enqueue.current = null;
       clearTimeout(watchdog);
       worker.terminate();
     };
-  }, [generation, offload, unavailable]);
+  }, [generation, offload, unavailable, attemptId]);
 
   useEffect(() => {
     if (offload && input && !unavailable) enqueue.current?.(input);
   }, [generation, input, offload, unavailable]);
 
   const exact = immediate ?? (answer?.input === input ? answer?.answer : undefined);
-  const previous = !finished && offload && answer?.input.reference === reference &&
+  const previous = !finished && offload && answer?.input.attemptId === attemptId && answer.input.reference === reference &&
     Math.abs(answer.input.typed.length - typed.length) <= 64
     ? answer?.answer.alignment
     : undefined;
@@ -87,7 +91,7 @@ export function useTypingAlignment(reference: string, typed: string, enabled: bo
     pending: Boolean(input && offload && !exact && !unavailable),
     error: exact?.error ?? (offload && unavailable ? 'worker' : undefined),
     retry: () => {
-      setUnavailable(false);
+      setFailedAttempt(undefined);
       setGeneration(value => value + 1);
     },
   };

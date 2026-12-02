@@ -1,5 +1,5 @@
 import { headers } from 'next/headers';
-import { auth } from '@/lib/auth';
+import { readSession } from '@/lib/auth';
 import { db } from '@/lib/db';
 
 /**
@@ -16,10 +16,7 @@ export type UserGate =
   | { ok: false; response: Response };
 
 export async function requireUser(): Promise<UserGate> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableRefresh: true },
-  });
+  const session = await readSession(await headers());
 
   if (!session?.user) {
     return {
@@ -50,6 +47,11 @@ export function findStudentProfile(userId: string) {
   });
 }
 
+export function studentProfileAccessError(status: string | undefined) {
+  if (status === undefined) return Response.json({ error: 'Student profile not found' }, { status: 404 });
+  return Response.json({ error: 'This student account is not active.' }, { status: 403 });
+}
+
 export type StudentGate =
   | { ok: true; userId: string; profileId: string; sessionId: string }
   | { ok: false; response: Response };
@@ -59,31 +61,19 @@ export type StudentGate =
  * active. INACTIVE and SUSPENDED are both blocked: an inactive student
  * must not be able to submit attempts or read student data.
  */
-export async function requireStudent(): Promise<StudentGate> {
+export async function requireStudent(timing?: { sessionMs: number; profileMs: number }): Promise<StudentGate> {
+  const start = performance.now();
   const gate = await requireUser();
+  const authorized = performance.now();
+  if (timing) timing.sessionMs = authorized - start;
   if (!gate.ok) return gate;
 
   const profile = await findStudentProfile(gate.userId);
 
-  if (!profile) {
-    return {
-      ok: false,
-      response: Response.json(
-        { error: 'Student profile not found' },
-        { status: 404 }
-      ),
-    };
-  }
-
+  if (timing) timing.profileMs = performance.now() - authorized;
+  if (!profile) return { ok: false, response: studentProfileAccessError(undefined) };
   if (profile.status !== 'ACTIVE') {
-    return {
-      ok: false,
-      response: Response.json(
-        { error: 'This student account is not active.' },
-        { status: 403 }
-      ),
-    };
+    return { ok: false, response: studentProfileAccessError(profile.status) };
   }
-
   return { ok: true, userId: gate.userId, profileId: profile.id, sessionId: gate.sessionId };
 }

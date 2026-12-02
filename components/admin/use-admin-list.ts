@@ -1,55 +1,84 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { ADMIN_PAGE_SIZE } from '@/lib/pagination';
+import { workspaceNavigationEvent } from '@/components/ui/workspace-link';
+import { useSearchParams } from 'next/navigation';
+import { adminListRequest, readAdminListView } from '@/lib/admin/list-view';
+
 const LAST_PAGE = 400;
+type View = ReturnType<typeof readAdminListView>;
 
-export type AdminListSeed<Row> = { rows: Row[]; more: boolean };
-
-const initialScope = JSON.stringify(['', '', '', 1]);
-const initialKey = JSON.stringify([initialScope, 0]);
+export type AdminListSeed<Row> = { rows: Row[]; more: boolean; view: View };
 
 export function useAdminList<Row>(resource: 'students' | 'dictations', initial: AdminListSeed<Row>) {
-  const [query, setQuery] = useState('');
-  const [debouncedQuery, setDebouncedQuery] = useState('');
-  const [category, setCategory] = useState('');
-  const [status, setStatus] = useState('');
-  const [page, setPage] = useState(1);
+  const url = useSearchParams();
+  const view = url ? readAdminListView(url) : initial.view;
+  const { page, status, category } = view;
+  const committed = view.query;
+  const [draft, setDraft] = useState<{ committed: string; value: string } | null>(null);
   const [revision, setRevision] = useState(0);
+  const initialScope = adminListRequest(initial.view).toString();
+  const scope = adminListRequest(view).toString();
+  const key = JSON.stringify([scope, revision]);
   const [settled, setSettled] = useState<{
     key: string;
     scope: string;
     rows: Row[];
     more: boolean;
     error?: string;
-  }>(() => ({ ...initial, scope: initialScope, key: initialKey }));
+  }>(() => ({ ...initial, scope: initialScope, key: JSON.stringify([initialScope, 0]) }));
   const seeded = useRef(true);
-  const scope = JSON.stringify([query, status, category, page]);
-  const key = JSON.stringify([scope, revision]);
+  const activeRequest = useRef<AbortController | null>(null);
+  const reload = () => {
+    activeRequest.current?.abort();
+    setRevision(value => value + 1);
+  };
+  const changeView = useCallback((change: Partial<View>, replace = false) => {
+    const target = new URL(window.location.href);
+    const next = { ...readAdminListView(target.searchParams), ...change };
+    for (const [key, value] of Object.entries({ q: next.query, status: next.status, category: next.category, page: next.page > 1 ? String(next.page) : '' })) {
+      if (value) target.searchParams.set(key, value);
+      else target.searchParams.delete(key);
+    }
+    if (target.href !== window.location.href) {
+      if (replace) window.history.replaceState(null, '', target);
+      else window.history.pushState(null, '', target);
+    }
+  }, []);
+  const query = draft?.committed === committed ? draft.value : committed;
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedQuery(query), query ? 250 : 0);
-    return () => window.clearTimeout(timer);
-  }, [query]);
+    if (query.trim() === committed) return;
+    const original = window.location.href;
+    const timer = window.setTimeout(() => {
+      if (window.location.href === original) {
+        changeView({ query: query.trim().slice(0, 200), page: 1 });
+        setDraft(null);
+      }
+    }, 250);
+    const cancel = () => window.clearTimeout(timer);
+    window.addEventListener(workspaceNavigationEvent, cancel);
+    return () => {
+      cancel();
+      window.removeEventListener(workspaceNavigationEvent, cancel);
+    };
+  }, [query, committed, changeView]);
 
   useEffect(() => {
-    if (seeded.current && key === initialKey) return;
+    if (seeded.current && key === JSON.stringify([initialScope, 0])) {
+      if (initial.view.page > 1 && !initial.rows.length) changeView({ page: 1 }, true);
+      return;
+    }
     seeded.current = false;
-    if (query !== debouncedQuery) return;
+
     const controller = new AbortController();
+    activeRequest.current = controller;
     const timer = window.setTimeout(async () => {
-      const params = new URLSearchParams({
-        q: query,
-        status,
-        category,
-        limit: String(ADMIN_PAGE_SIZE),
-        offset: String((page - 1) * ADMIN_PAGE_SIZE),
-      });
       try {
-        const response = await fetch(`/api/admin/${resource}?${params}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) });
+        const response = await fetch(`/api/admin/${resource}?${scope}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) });
         if (!response.ok) throw new Error();
         const data = await response.json();
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && adminListRequest(readAdminListView(new URLSearchParams(window.location.search))).toString() === scope) {
           if (page > 1 && data[resource].length === 0) {
-            setPage(page - 1);
+            changeView({ page: 1 }, true);
             return;
           }
           setSettled({ key, scope, rows: data[resource], more: data.page.hasMore });
@@ -63,31 +92,33 @@ export function useAdminList<Row>(resource: 'students' | 'dictations', initial: 
     return () => {
       window.clearTimeout(timer);
       controller.abort();
+      if (activeRequest.current === controller) activeRequest.current = null;
     };
-  }, [key, scope, page, query, debouncedQuery, resource, status, category]);
+  }, [key, scope, page, resource, initialScope, initial.view.page, initial.rows.length, changeView]);
 
   const current = settled?.scope === scope ? settled : undefined;
   return {
     query,
     status,
     category,
-    changeCategory(value: string) { setCategory(value); setPage(1); },
-    changeStatus(value: string) { setStatus(value); setPage(1); },
-    changeQuery(value: string) {
-      setQuery(value);
-      setPage(1);
-    },
+    changeCategory(value: string) { changeView({ category: value, query: query.trim().slice(0, 200), page: 1 }); setDraft(null); },
+    changeStatus(value: string) { changeView({ status: value, query: query.trim().slice(0, 200), page: 1 }); setDraft(null); },
+    changeQuery(value: string) { setDraft({ committed, value }); },
     page,
-    setPage,
+    setPage(value: number) {
+      const text = query.trim().slice(0, 200);
+      changeView({ query: text, page: text === committed ? value : 1 });
+      setDraft(null);
+    },
     rows: current?.rows ?? [],
     more: Boolean(current?.more && page < LAST_PAGE),
     loading: !current,
     refreshing: Boolean(current && current.key !== key),
     error: current?.error,
-    reload: () => setRevision((value) => value + 1),
+    reload,
     removeConfirmed(predicate: (row: Row) => boolean) {
       setSettled(entry => entry && { ...entry, rows: entry.rows.filter(row => !predicate(row)) });
-      setRevision(value => value + 1);
+      reload();
     },
   };
 }

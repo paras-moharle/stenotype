@@ -1,3 +1,5 @@
+import { authorizedAdminMutation } from '@/lib/admin/authorized-mutation';
+import { timeAdminMutation } from '@/lib/admin/mutation-timing';
 import { readJson } from '@/lib/mutation-request';
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
@@ -11,7 +13,7 @@ import { isNotFoundError } from '@/lib/prisma-errors';
  * Admin-only: ban or unban a user.
  * Body: { banned: boolean, reason?: string }
  */
-export async function POST(
+async function postRoute(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -59,7 +61,7 @@ export async function POST(
     // Ban and session revocation must succeed together: a banned user
     // with a live session still passes every page check that reads
     // only the session.
-    const updated = await db.$transaction(async (tx) => {
+    const updated = await authorizedAdminMutation(gate, async (tx) => {
       const user = await tx.user.update({
         where: { id },
         data: {
@@ -85,3 +87,5 @@ export async function POST(
     throw error;
   }
 }
+
+export const POST = timeAdminMutation('student.ban', postRoute);

@@ -1,3 +1,5 @@
+import { authorizedAdminMutation } from '@/lib/admin/authorized-mutation';
+import { timeAdminMutation } from '@/lib/admin/mutation-timing';
 import { z } from 'zod';
 import { lockStudentAccount } from '@/lib/student-account-lock';
 import { auth } from '@/lib/auth';
@@ -6,7 +8,7 @@ import { isUniqueViolation } from '@/lib/prisma-errors';
 import { readJson } from '@/lib/mutation-request';
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
-import { requireAdmin } from '@/lib/admin/require-admin';
+import { requireAdmin, type AuthorizedAdmin } from '@/lib/admin/require-admin';
 import { updateStudentSchema } from '@/lib/admin/schemas';
 import {
   isForeignKeyError,
@@ -22,7 +24,7 @@ import {
 
 const NOT_FOUND = { error: 'Student not found' };
 
-export async function PUT(
+async function putRoute(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -56,7 +58,7 @@ export async function PUT(
   }
 
   try {
-    const updated = await db.$transaction(async tx => {
+    const updated = await authorizedAdminMutation(gate, async tx => {
       const locked = await lockStudentAccount(tx, profile.userId);
       if (!locked) return null;
       const original = await tx.studentProfile.findUnique({
@@ -106,7 +108,7 @@ const actionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('purge'), confirmName: z.string().min(1).max(100), expectedResults: z.number().int().nonnegative() }),
 ]);
 
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function postRoute(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const gate = await requireAdmin(request);
   if (!gate.ok) return gate.response;
   const body = await readJson(request, 16_384);
@@ -115,12 +117,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!parsed.success) return NextResponse.json({ error: 'Invalid confirmation or password.' }, { status: 400 });
   const { id } = await params;
   const action = parsed.data;
-  if (action.action === 'purge') return removeStudent(id, action);
+  if (action.action === 'purge') return removeStudent(gate, id, action);
 
   const profile = await db.studentProfile.findUnique({ where: { id }, select: { userId: true } });
   if (!profile) return NextResponse.json(NOT_FOUND, { status: 404 });
   if (action.action === 'set-access') {
-    const outcome = await db.$transaction(async tx => {
+    const outcome = await authorizedAdminMutation(gate, async tx => {
       const user = await lockStudentAccount(tx, profile.userId);
       if (!user || user.updatedAt.toISOString() !== action.expectedCredentialRevision) return false;
       await tx.user.update({ where: { id: user.id }, data: {
@@ -136,7 +138,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }
   const password = action.password ?? randomBytes(18).toString('base64url');
   const hash = await (await auth.$context).password.hash(password);
-  const outcome = await db.$transaction(async tx => {
+  const outcome = await authorizedAdminMutation(gate, async tx => {
     const user = await lockStudentAccount(tx, profile.userId);
     if (!user) return 'missing';
     if (user.updatedAt.toISOString() !== action.expectedCredentialRevision) return 'stale';
@@ -146,25 +148,26 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     });
     if (credentials.length !== 1) return 'missing';
     await tx.account.update({ where: { id: credentials[0].id }, data: { password: hash } });
-    await tx.user.update({ where: { id: user.id }, data: { updatedAt: new Date(Math.max(Date.now(), user.updatedAt.getTime() + 1)) } });
+    const updatedAt = new Date(Math.max(Date.now(), user.updatedAt.getTime() + 1));
+    await tx.user.update({ where: { id: user.id }, data: { updatedAt } });
     await tx.session.deleteMany({ where: { userId: user.id } });
-    return 'updated';
+    return { credentialRevision: updatedAt.toISOString() };
   });
-  if (outcome !== 'updated') return NextResponse.json({ error: 'Account changed or has no local credential. Reopen it before resetting.' }, { status: 409 });
-  return NextResponse.json({ password }, { headers: { 'Cache-Control': 'private, no-store' } });
+  if (typeof outcome === 'string') return NextResponse.json({ error: 'Account changed or has no local credential. Reopen it before resetting.' }, { status: 409 });
+  return NextResponse.json({ password, ...outcome }, { headers: { 'Cache-Control': 'private, no-store' } });
 }
 
-export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function deleteRoute(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const started = performance.now();
   const gate = await requireAdmin(request);
   if (!gate.ok) return gate.response;
   const timings = [`auth;dur=${(performance.now() - started).toFixed(1)}`];
-  const response = await removeStudent((await params).id, undefined, timings);
+  const response = await removeStudent(gate, (await params).id, undefined, timings);
   response.headers.set('Server-Timing', timings.join(', '));
   return response;
 }
 
-async function removeStudent(id: string, confirmation?: { confirmName: string; expectedResults: number }, timings?: string[]) {
+async function removeStudent(gate: AuthorizedAdmin, id: string, confirmation?: { confirmName: string; expectedResults: number }, timings?: string[]) {
   let started = performance.now();
   function mark(label: string) {
     const now = performance.now();
@@ -172,7 +175,7 @@ async function removeStudent(id: string, confirmation?: { confirmName: string; e
     started = now;
   }
   try {
-    const outcome = await db.$transaction(async tx => {
+    const outcome = await authorizedAdminMutation(gate, async tx => {
       mark('transaction_start');
       // Result writers and account operations serialize on this same user
       // lock. Count results in the next statement, after the lock is held.
@@ -205,3 +208,9 @@ async function removeStudent(id: string, confirmation?: { confirmName: string; e
     throw error;
   }
 }
+
+export const PUT = timeAdminMutation('student.update', putRoute);
+
+export const DELETE = timeAdminMutation('student.delete', deleteRoute);
+
+export const POST = timeAdminMutation('student.action', postRoute);

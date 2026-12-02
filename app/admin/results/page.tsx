@@ -181,7 +181,10 @@ export default async function AdminResultsPage({
     {
       key: 'actions',
       header: 'Actions',
-      render: (a: Attempt) => <DeleteResult id={a.id} revision={resultRevision(a)} student={a.student.user.name} dictation={a.dictation.title} />,
+      render: (a: Attempt) => {
+        const revision = resultRevision(a);
+        return <DeleteResult key={revision} id={a.id} revision={revision} student={a.student.user.name} dictation={a.dictation.title} />;
+      },
     },
   ];
 
@@ -192,7 +195,8 @@ export default async function AdminResultsPage({
         description="Current saved dictation results"
       />
 
-      <AdminResultsFilter query={query} completion={completion} studentId={studentId} />
+      <AdminResultsFilter key={JSON.stringify([query, completion, studentId])}
+        query={query} completion={completion} studentId={studentId} />
 
       {attempts.length === 0 ? (
         <div className="rounded-2xl border border-border/70 p-8 text-center text-muted-foreground">

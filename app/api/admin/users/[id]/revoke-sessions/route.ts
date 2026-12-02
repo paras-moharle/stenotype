@@ -1,3 +1,5 @@
+import { checkAdminAtCommit } from '@/lib/admin/authorized-mutation';
+import { timeAdminMutation } from '@/lib/admin/mutation-timing';
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { requireAdmin } from '@/lib/admin/require-admin';
@@ -7,7 +9,7 @@ import { requireAdmin } from '@/lib/admin/require-admin';
  *
  * Admin-only: revoke all sessions for a user (force re-login).
  */
-export async function POST(
+async function postRoute(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -27,8 +29,12 @@ export async function POST(
   }
 
   const result = await db.$transaction(async tx => {
-    // Serialize revocation with student result saves and credential changes.
-    await tx.$queryRaw`SELECT "id" FROM "user" WHERE "id" = ${id} FOR UPDATE`;
+    // Serialize with account changes and order locks when two admins revoke
+    // each other's sessions. Self-revocation is authorized before deletion.
+    await tx.$queryRaw`
+      SELECT id FROM "user" WHERE id IN (${id}, ${gate.userId}) ORDER BY id FOR UPDATE
+    `;
+    await checkAdminAtCommit(tx, gate);
     return tx.session.deleteMany({ where: { userId: id } });
   });
 
@@ -38,3 +44,5 @@ export async function POST(
   });
 }
 
+
+export const POST = timeAdminMutation('student.revoke', postRoute);

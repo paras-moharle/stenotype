@@ -1,10 +1,11 @@
 import { requireAdminPage } from '@/lib/admin/require-admin';
 import { listAdminStudents } from '@/lib/admin/list-students';
-import { ADMIN_PAGE_SIZE } from '@/lib/pagination';
+import { adminListRequest, readAdminListView } from '@/lib/admin/list-view';
 import { AdminStudentsClient } from './students-client';
 
-export default async function AdminStudentsPage() {
+export default async function AdminStudentsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   await requireAdminPage();
-  const result = await listAdminStudents(new URLSearchParams({ limit: String(ADMIN_PAGE_SIZE) }));
-  return <AdminStudentsClient initial={{ rows: result.students, more: result.page.hasMore }} />;
+  const view = readAdminListView(await searchParams);
+  const result = await listAdminStudents(adminListRequest(view));
+  return <AdminStudentsClient initial={{ view, rows: result.students, more: result.page.hasMore }} />;
 }

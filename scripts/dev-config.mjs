@@ -59,7 +59,7 @@ function parseOrigin(value) {
 }
 
 export const requiredTables = ['_prisma_migrations', 'user', 'account', 'session', 'StudentProfile',
-  'Dictation', 'TypingAttempt', 'DictationReference', 'LoginAttempt', 'AbuseBucket'];
+  'StudentDevice', 'Dictation', 'TypingAttempt', 'DictationReference', 'LoginAttempt', 'AbuseBucket'];
 
 export function checkLedger(expected, rows) {
   const completed = new Map();

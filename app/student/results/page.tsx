@@ -1,5 +1,5 @@
 import { validDictationId } from '@/lib/dictation-catalog';
-import Link from 'next/link';
+import { WorkspaceLink } from '@/components/ui/workspace-link';
 import { redirect } from 'next/navigation';
 import { formatISTDateTime } from '@/lib/datetime';
 import { StudentHeader } from '@/components/student/student-header';
@@ -21,14 +21,8 @@ export default async function StudentResultsPage({
   const params = await searchParams;
   const page = parsePageNumber(params.page);
   const dictationId = typeof params.dictationId === 'string' && validDictationId(params.dictationId) ? params.dictationId : undefined;
-  if (dictationId) {
-    const saved = await db.typingAttempt.findUnique({
-      where: { studentId_dictationId: { studentId: profile.id, dictationId } },
-      select: { id: true },
-    });
-    if (saved) redirect(`/student/results/${encodeURIComponent(saved.id)}`);
-  }
-  const rows = dictationId ? [] : await db.typingAttempt.findMany({
+  if (dictationId) redirect(`/student/results/dictation/${encodeURIComponent(dictationId)}`);
+  const rows = await db.typingAttempt.findMany({
     where: { ...dictationAttemptsWhere, studentId: profile.id },
     select: dictationHistorySelect,
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -44,15 +38,10 @@ export default async function StudentResultsPage({
         description="One saved result per dictation. Practicing again replaces the saved result."
       />
 
-      {dictationId && <div className="flex flex-wrap items-center gap-3 text-sm">
-        <span>Selected dictation</span>
-        <Link href="/student/results" className="text-brand underline">All results</Link>
-        <Link href="/student/dictations" className="text-brand underline">Dictation library</Link>
-      </div>}
       {attempts.length === 0 ? (
         <div className="card-sheen rounded-3xl border border-dashed border-border bg-surface/30 px-6 py-14 text-center">
           <p className="text-sm text-muted-foreground">
-            {dictationId ? 'You have no saved result for this dictation.' : page === 1 ? 'Complete a dictation to see your scores here.' : 'No results on this page.'}
+            {page === 1 ? 'Complete a dictation to see your scores here.' : 'No results on this page.'}
           </p>
         </div>
       ) : (
@@ -60,11 +49,11 @@ export default async function StudentResultsPage({
           <ul className="divide-y divide-border rounded-xl border border-border bg-surface md:hidden">
             {attempts.map((attempt) => (
               <li key={attempt.id}>
-                <Link prefetch={false} href={`/student/results/${attempt.id}`} className="block p-4 hover:bg-accent">
+                <WorkspaceLink href={`/student/results/${attempt.id}`} className="block p-4 hover:bg-accent">
                   <span className="block font-semibold">{attempt.dictation?.title ?? 'Dictation result'}</span>
                   <span className="block text-sm text-muted-foreground">{formatISTDateTime(attempt.createdAt)}</span>
                   <span className="mt-2 block text-sm">{attempt.wpm} net WPM · {attempt.accuracy}% attempted accuracy · {attempt.completion}% complete</span>
-                </Link>
+                </WorkspaceLink>
               </li>
             ))}
           </ul>
@@ -94,7 +83,7 @@ export default async function StudentResultsPage({
                       {formatISTDateTime(attempt.createdAt)}
                     </td>
                     <td className="px-4 py-3">
-                      <Link prefetch={false} href={`/student/results/${attempt.id}`} className="font-medium text-brand underline-offset-4 hover:underline">{attempt.dictation?.title ?? 'Dictation result'}</Link>
+                      <WorkspaceLink href={`/student/results/${attempt.id}`} className="inline-flex items-center gap-1.5 font-medium text-brand underline-offset-4 hover:underline">{attempt.dictation?.title ?? 'Dictation result'}</WorkspaceLink>
                       <span className="ml-1 text-xs text-muted-foreground">
                         {attempt.dictation?.category ?? ''}
                       </span>
@@ -130,7 +119,7 @@ export default async function StudentResultsPage({
           </p>
         </>
       )}
-      <ResultsPagination path="/student/results" page={page} hasMore={rows.length > PAGE_SIZE} filters={dictationId ? { dictationId } : undefined} />
+      <ResultsPagination path="/student/results" page={page} hasMore={rows.length > PAGE_SIZE} />
     </div>
   );
 }

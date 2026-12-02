@@ -1,19 +1,31 @@
-import { dbAcquisitionTiming, measureDbAcquisition } from '@/lib/db-timing';
+import { dbAcquisitionTiming, dbRoundTripTiming, measureDbAcquisition } from '@/lib/db-timing';
 import { after } from 'next/server';
 import { getStorageCapacity } from '@/lib/db-capacity';
 import { scheduleDatabaseMaintenance } from '@/lib/schedule-database-maintenance';
-import { createHmac } from 'node:crypto';
 import { isIP } from 'node:net';
 import { readJson, rejectCrossOriginMutation } from '@/lib/mutation-request';
-import { takeSharedQuota } from '@/lib/shared-rate-limit';
-import { signInSnapshot } from '@/lib/admitted-sign-in';
+import { admitSignIn, signInQuotaKeys, signInWindowSeconds } from '@/lib/sign-in-quota';
+import { signInSnapshot, type SignInAdmission } from '@/lib/admitted-sign-in';
+import { newDeviceCookie, readDeviceCookie, serializeDeviceCookie, sessionReadContext } from '@/lib/device-cookie';
 import { db } from '@/lib/db';
-import { auth } from '@/lib/auth';
+import { auth, type User } from '@/lib/auth';
 import { isPublicAuthPath } from '@/lib/auth-config';
 import { toNextJsHandler } from 'better-auth/next-js';
 import { POST as signOut } from '../logout/route';
 
 const handler = toNextJsHandler(auth.handler);
+const maxActiveSignIns = 128;
+let activeSignIns = 0;
+
+function throttle(retryAfter = signInWindowSeconds) {
+  return Response.json({ message: 'Too many sign-in attempts. Try again shortly.' }, {
+    status: 429, headers: { 'Retry-After': String(retryAfter), 'Cache-Control': 'no-store' },
+  });
+}
+
+function browserIdentity(user: Pick<User, 'id' | 'name' | 'email' | 'role' | 'banned'>) {
+  return { id: user.id, name: user.name, email: user.email, role: user.role, banned: user.banned };
+}
 
 async function handlePublicAuth(request: Request) {
   const { pathname } = new URL(request.url);
@@ -32,62 +44,86 @@ async function handlePublicAuth(request: Request) {
     const data = payload.data;
     if (data && typeof data === 'object' && 'email' in data && typeof data.email === 'string') {
       const email = data.email.trim().toLowerCase();
-      return measureDbAcquisition(async timing => {
-        const quotaStarted = performance.now();
-        const secret = (await auth.$context).secret;
-        const windowMs = 5 * 60_000;
-        const throttle = () => Response.json({ message: 'Too many sign-in attempts. Try again in a few minutes.' }, {
-          status: 429, headers: { 'Retry-After': String(windowMs / 1000) },
+      const browserToken = readDeviceCookie(request.headers);
+      if (!browserToken) {
+        // Establish the registration cookie independently of credentials.
+        // Concurrent requests without a cookie cannot enroll any browser.
+        return Response.json({ code: 'BROWSER_COOKIE_REQUIRED' }, {
+          status: 428, headers: { 'Cache-Control': 'private, no-store', 'Set-Cookie': serializeDeviceCookie(newDeviceCookie()) },
         });
-        const key = (value: string) => createHmac('sha256', secret).update(value).digest('hex');
-        const vercelIp = process.env.VERCEL === '1'
-          ? request.headers.get('x-vercel-forwarded-for')?.trim()
-          : undefined;
-        if (vercelIp && isIP(vercelIp) && !(await takeSharedQuota(`login-ip:${key(vercelIp)}`, 100, windowMs))) {
-          return throttle();
-        }
-        if (!(await takeSharedQuota(`login:${key(email)}`, 20, windowMs))) {
-          return throttle();
-        }
-        const lookupStarted = performance.now();
-        const user = await db.user.findUnique({
-          where: { email },
-          select: { id: true, role: true, updatedAt: true },
+      }
+      if (activeSignIns >= maxActiveSignIns) return throttle(1);
+      activeSignIns++;
+      try {
+        return await measureDbAcquisition(async timing => {
+          const quotaStarted = performance.now();
+          const secret = (await auth.$context).secret;
+          const vercelIp = process.env.VERCEL === '1'
+            ? request.headers.get('x-vercel-forwarded-for')?.trim()
+            : undefined;
+          if (process.env.VERCEL === '1' && (!vercelIp || !isIP(vercelIp))) {
+            return Response.json({ code: 'AUTH_UNAVAILABLE' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+          }
+          const quotas = signInQuotaKeys(email, vercelIp ?? null, secret);
+          if (!await admitSignIn(quotas)) return throttle();
+          const admissionStarted = performance.now();
+          const admission: SignInAdmission = { email, deviceToken: browserToken, timings: {} };
+          const result = await signInSnapshot.run(admission, () => handler.POST(request));
+          const { account: user } = admission;
+          const completed = performance.now();
+          scheduleDatabaseMaintenance();
+          if (user && (result.status === 401 || result.status === 403 || result.status === 503)) {
+            const failure = await result.clone().json().catch(() => null);
+            const reason = failure?.code === 'DEVICE_LIMIT_REACHED' || failure?.code === 'DEVICE_STORAGE_UNAVAILABLE' ? failure.code : null;
+            after(async () => {
+              try {
+                if ((await getStorageCapacity()).level === 'restricted') return;
+                // Select by stable ID inside the write. A deleted account cannot
+                // leave a new detached audit row after its deletion has committed.
+                await db.$executeRaw`
+                  INSERT INTO "LoginAttempt" ("id", "email", "userId", "success", "reason")
+                  SELECT gen_random_uuid()::text, email, id, false, ${reason}
+                  FROM "user" WHERE id = ${user.id} FOR KEY SHARE
+                `;
+              } catch {
+                // Audit logging cannot change the authentication outcome.
+              }
+            });
+          }
+          const headers = new Headers(result.headers);
+          if (result.ok && user?.role === 'student') headers.append('Set-Cookie', serializeDeviceCookie(browserToken));
+          headers.set('Cache-Control', 'private, no-store');
+          headers.set('Server-Timing', [
+            ['quota', admissionStarted - quotaStarted],
+            ['admission', completed - admissionStarted],
+            ...Object.entries(admission.timings),
+          ].map(([name, duration]) => `${name};dur=${Number(duration).toFixed(1)}`).concat(dbAcquisitionTiming(timing), dbRoundTripTiming(timing)).join(', '));
+          if (!result.ok) return new Response(result.body, { status: result.status, headers });
+          const { user: signedInUser } = await result.json();
+          headers.delete('content-length');
+          return Response.json({ user: browserIdentity(signedInUser) }, { status: result.status, headers });
         });
-        const admissionStarted = performance.now();
-        const result = await signInSnapshot.run(
-          user ? { id: user.id, updatedAt: user.updatedAt.getTime(), role: user.role } : null,
-          () => handler.POST(request),
-        );
-        const completed = performance.now();
-        scheduleDatabaseMaintenance();
-        if (user && (result.status === 401 || result.status === 403)) {
-          after(async () => {
-            try {
-              if ((await getStorageCapacity()).level === 'restricted') return;
-              // Select by stable ID inside the write. A deleted account cannot
-              // leave a new detached audit row after its deletion has committed.
-              await db.$executeRaw`
-                INSERT INTO "LoginAttempt" ("id", "email", "userId", "success")
-                SELECT gen_random_uuid()::text, email, id, false
-                FROM "user" WHERE id = ${user.id} FOR KEY SHARE
-              `;
-            } catch {
-              // Audit logging cannot change the authentication outcome.
-            }
-          });
-        }
-        const headers = new Headers(result.headers);
-        headers.set('Server-Timing', [
-          ['quota', lookupStarted - quotaStarted],
-          ['account', admissionStarted - lookupStarted],
-          ['admission', completed - admissionStarted],
-        ].map(([name, duration]) => `${name};dur=${Number(duration).toFixed(1)}`).concat(dbAcquisitionTiming(timing)).join(', '));
-        return new Response(result.body, { status: result.status, headers });
-      });
+      } finally {
+        activeSignIns--;
+      }
     }
   }
-  return request.method === 'GET' ? handler.GET(request) : handler.POST(request);
+  if (request.method !== 'GET') return handler.POST(request);
+  const result = await sessionReadContext.run({ deviceToken: readDeviceCookie(request.headers) }, () => handler.GET(request));
+  if (result.status >= 500) {
+    // Better Auth can respond with its own 500 instead of throwing. A
+    // failed lookup is temporary unavailability, never an ended session.
+    return Response.json({ code: 'AUTH_UNAVAILABLE' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  }
+  const headers = new Headers(result.headers);
+  headers.set('Cache-Control', 'private, no-store');
+  if (!result.ok) return new Response(result.body, { status: result.status, headers });
+  const session = await result.json();
+  headers.delete('content-length');
+  return Response.json(session === null ? null : {
+    user: browserIdentity(session.user),
+    session: { id: session.session.id, updatedAt: session.session.updatedAt, expiresAt: session.session.expiresAt },
+  }, { status: result.status, headers });
 }
 
 async function publicAuth(request: Request) {

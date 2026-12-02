@@ -15,6 +15,7 @@ import { ChoiceMenu } from '@/components/ui/choice-menu';
 import { AdminFilterToolbar } from '@/components/admin/admin-filter-toolbar';
 import { AdminSearch } from '@/components/admin/admin-search';
 import { AdminEmptyState } from '@/components/admin/admin-empty-state';
+import { StudentDevices } from '@/components/admin/student-devices';
 import { Button } from '@/components/ui/button';
 
 type Student = {
@@ -55,6 +56,7 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
   const list = useAdminList<Student>('students', initial);
   const { query, rows: filtered, loading } = list;
   const [showForm, setShowForm] = useState(false);
+  const [showDevices, setShowDevices] = useState(false);
   const [form, setForm] = useState<FormState>(blankForm);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<Student | null>(null);
@@ -68,7 +70,7 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
   const [confirmName, setConfirmName] = useState('');
 
   function startAction(message: string) {
-    if (active.current || list.refreshing) return false;
+    if (active.current) return false;
     active.current = true;
     setProgress(message);
     setError(null);
@@ -83,6 +85,7 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
 
   function openStudent(student: Student) {
     setError(null);
+    setShowDevices(false);
     setOriginal(student);
     setEditing(student);
     setResetValue('');
@@ -222,6 +225,12 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
       });
       const data = await response.json().catch(() => null);
       if (!response.ok || !data?.password) throw new Error(data?.error ?? 'Password reset could not be confirmed.');
+      const withResetCredential = (current: Student | null) => current?.id === student.id ? {
+        ...current,
+        user: { ...current.user, updatedAt: data.credentialRevision, _count: { sessions: 0 } },
+      } : current;
+      setOriginal(withResetCredential);
+      setEditing(withResetCredential);
       setNewCredential(data.password);
       setResetValue('');
       setToast(`${student.user.name}: password reset; sessions revoked.`);
@@ -245,12 +254,19 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
         body: JSON.stringify({ action: 'purge', confirmName, expectedResults: purge._count.typingAttempts }),
       });
       const data = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(data?.error ?? 'Deletion could not be confirmed.');
+      if (!response.ok) {
+        if ([404, 409].includes(response.status) || response.status >= 500) {
+          setPurge(null);
+          setEditing(null);
+          list.reload();
+        }
+        throw new Error(data?.error ?? 'Deletion could not be confirmed.');
+      }
       setToast(`${purge.user.name} and ${data.deletedResults} saved results deleted.`);
       setPurge(null);
       setEditing(null);
       setNewCredential('');
-      list.reload();
+      list.removeConfirmed(row => row.id === purge.id);
     } catch (failure) {
       if (failure instanceof DOMException || failure instanceof TypeError) {
         setError('The request ended before the server outcome was confirmed. Check the refreshed list before trying again.');
@@ -439,6 +455,18 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
               <Button type="button" disabled={pending} variant="destructive" onClick={() => {
                 setConfirmName(''); setError(null); setNewCredential(''); setPurge(original ?? editing);
               }}>Delete account and results</Button>
+            </div>
+            <div className="space-y-2 border-t border-border pt-4">
+              <Button type="button" variant="outline" disabled={pending} aria-expanded={showDevices}
+                onClick={() => setShowDevices(value => !value)}>Registered devices</Button>
+              {showDevices && <StudentDevices key={editing.id} studentId={editing.id} onBindingsChanged={active => {
+                const synchronize = (value: Student | null) => value?.id === editing.id ? {
+                  ...value, user: { ...value.user, _count: { sessions: Number(active) } },
+                } : value;
+                setOriginal(synchronize);
+                setEditing(synchronize);
+                list.reload();
+              }} />}
             </div>
             <div className="space-y-2 border-t border-border pt-4">
               <label className="block"><span className="field-label">Replacement password (optional)</span>

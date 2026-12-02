@@ -22,6 +22,14 @@ export function proxy(request: NextRequest) {
     (name) => request.cookies.get(name)?.value
   );
 
+  const path = request.nextUrl.pathname;
+  if (path === '/' || path === '/about' || path === '/typing') {
+    if (!hasSession) return NextResponse.next();
+    const destination = request.nextUrl.clone();
+    destination.pathname = '/session-entry/' + (path.slice(1) || 'home');
+    return NextResponse.rewrite(destination, { headers: { 'Cache-Control': 'private, no-store' } });
+  }
+
   if (!hasSession) {
     return NextResponse.redirect(new URL('/login', request.url));
   }
@@ -30,6 +38,6 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/student', '/student/:path*', '/admin', '/admin/:path*'],
+  matcher: ['/', '/about', '/typing', '/student', '/student/:path*', '/admin', '/admin/:path*'],
 };
 

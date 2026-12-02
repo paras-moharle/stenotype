@@ -172,7 +172,7 @@ export async function POST(request: Request) {
 
   function replay(attempt: TypingAttempt & { reference: { transcript: string } | null }, digest: string) {
     if (attempt.referenceDigest !== digest || attempt.dictationId !== passageId || attempt.typedText !== typed || attempt.elapsedMs !== elapsedMs) {
-      return NextResponse.json({ error: 'This submission key belongs to a different attempt.' }, { status: 409 });
+      return NextResponse.json({ code: 'PRACTICE_SUBMISSION_CONFLICT', error: 'This submission key belongs to a different attempt.' }, { status: 409 });
     }
     return result(attempt, attempt.reference?.transcript ?? attempt.referenceSnapshot);
   }

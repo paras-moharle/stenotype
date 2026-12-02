@@ -1,14 +1,17 @@
+import { measureAuthGate } from '@/lib/db-timing';
 import { cache } from 'react';
 import { redirect } from 'next/navigation';
 import { getCurrentUser } from '@/lib/session';
 import { headers } from 'next/headers';
-import { auth } from '@/lib/auth';
+import { readSession } from '@/lib/auth';
 
 import { rejectCrossOriginMutation } from '@/lib/mutation-request';
 
 // Cookie caching is disabled, so the session user carries the current role.
+export type AuthorizedAdmin = { ok: true; userId: string; sessionId: string };
+
 export type AdminGate =
-  | { ok: true; userId: string }
+  | AuthorizedAdmin
   | { ok: false; response: Response };
 
 export async function requireAdmin(request?: Request): Promise<AdminGate> {
@@ -16,10 +19,7 @@ export async function requireAdmin(request?: Request): Promise<AdminGate> {
     const rejection = rejectCrossOriginMutation(request);
     if (rejection) return { ok: false, response: rejection };
   }
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableRefresh: true },
-  });
+  const session = await measureAuthGate(async () => readSession(await headers()));
 
   if (!session?.user) {
     return {
@@ -46,13 +46,14 @@ export async function requireAdmin(request?: Request): Promise<AdminGate> {
     };
   }
 
-  return { ok: true, userId: session.user.id };
+  return { ok: true, userId: session.user.id, sessionId: session.session.id };
 }
 
 
 export const requireAdminPage = cache(async () => {
   const user = await getCurrentUser();
   if (!user) redirect('/login');
+  if (user.role === 'student' && !user.banned) redirect('/student/dashboard');
   if (user.role !== 'admin' || user.banned) redirect('/login?denied=1');
   return user;
 });

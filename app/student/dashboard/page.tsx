@@ -1,36 +1,15 @@
 import { StudentGreeting } from '@/components/student/student-greeting';
-import { db } from '@/lib/db';
-import { dictationAttemptsWhere } from '@/lib/dictation-history';
+import { loadStudentDashboard } from '@/lib/student-dashboard';
 import { requireStudentPage } from '@/lib/student-session';
 import { formatISTDate } from '@/lib/datetime';
-import Link from 'next/link';
+import { WorkspaceLink } from '@/components/ui/workspace-link';
 import { Headphones, BarChart3, Keyboard, TrendingUp } from 'lucide-react';
 
 export const dynamic = 'force-dynamic';
 
 export default async function StudentDashboardPage() {
   const { profile } = await requireStudentPage();
-  const attemptWhere = { ...dictationAttemptsWhere, studentId: profile.id };
-  const [recentAttempts, availableDictations] = await Promise.all([
-    db.typingAttempt.findMany({
-      where: attemptWhere,
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      take: 5,
-      select: {
-        id: true,
-        wpm: true,
-        accuracy: true,
-        createdAt: true,
-        dictation: { select: { title: true } },
-      },
-    }),
-    db.dictation.findMany({
-      where: { status: 'PUBLISHED' },
-      take: 6,
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      select: { id: true, title: true, category: true },
-    }),
-  ]);
+  const { recentAttempts, availableDictations } = await loadStudentDashboard(profile.id);
 
   return (
     <div className="space-y-10">
@@ -71,9 +50,8 @@ export default async function StudentDashboardPage() {
           </h2>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {availableDictations.map((dictation) => (
-              <Link
+              <WorkspaceLink
                 key={dictation.id}
-                prefetch={false}
                 href={`/student/typing?mode=dictation&dictationId=${dictation.id}`}
                 className="card-sheen group rounded-3xl border border-border/70 bg-brand-soft p-5 shadow-card transition-all duration-300  hover:border-brand/30 hover:shadow-pop"
               >
@@ -86,7 +64,7 @@ export default async function StudentDashboardPage() {
                 <p className="text-sm text-muted-foreground">
                   {dictation.category}
                 </p>
-              </Link>
+              </WorkspaceLink>
             ))}
           </div>
         </section>
@@ -112,7 +90,7 @@ export default async function StudentDashboardPage() {
                     <div className="font-mono font-semibold tabular-nums text-foreground">{attempt.wpm} net WPM</div>
                     <div className="text-sm text-muted-foreground">
                       {attempt.accuracy}% attempted accuracy
-                      {attempt.dictation ? ` · ${attempt.dictation.title}` : ''}
+                      {attempt.title && ` · ${attempt.title}`}
                     </div>
                   </div>
                 </div>
@@ -140,8 +118,7 @@ function ShortcutCard({
   href: string;
 }) {
   return (
-    <Link
-      prefetch={false}
+    <WorkspaceLink
       href={href}
       className="card-sheen group rounded-3xl border border-border/70 bg-brand-soft p-5 shadow-card transition-all duration-300  hover:border-brand/30 hover:shadow-pop"
     >
@@ -150,7 +127,7 @@ function ShortcutCard({
       </span>
       <h3 className="font-medium text-foreground transition-colors group-hover:text-brand">{title}</h3>
       <p className="text-sm text-muted-foreground">{description}</p>
-    </Link>
+    </WorkspaceLink>
   );
 }
 

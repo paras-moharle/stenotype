@@ -1,6 +1,7 @@
 import { cache } from 'react';
 import { headers } from 'next/headers';
-import { auth } from './auth';
+import { readSession } from './auth';
+import type { PageProfileRead } from './device-cookie';
 
 /**
  * Per-request session lookup.
@@ -14,14 +15,14 @@ import { auth } from './auth';
  * flag it returns are authoritative, not cached from a previous visit.
  */
 export const getSession = cache(async () => {
-  return auth.api.getSession({
-    headers: await headers(),
-    query: { disableRefresh: true },
-  });
+  const pageProfile: PageProfileRead = {};
+  const session = await readSession(await headers(), pageProfile);
+  return { session, profile: pageProfile.profile };
 });
 
 export type CurrentUser = {
-  session: NonNullable<Awaited<ReturnType<typeof getSession>>>;
+  session: NonNullable<Awaited<ReturnType<typeof readSession>>>;
+  profile: PageProfileRead['profile'];
   id: string;
   name: string;
   email: string;
@@ -39,11 +40,12 @@ export type CurrentUser = {
  */
 export const getCurrentUser = cache(
   async (): Promise<CurrentUser | null> => {
-    const session = await getSession();
+    const { session, profile } = await getSession();
     if (!session?.user) return null;
 
     return {
       session,
+      profile,
       id: session.user.id,
       name: session.user.name ?? '',
       email: session.user.email ?? '',

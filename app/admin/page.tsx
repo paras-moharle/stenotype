@@ -5,46 +5,37 @@ import { AdminStat } from '@/components/admin/admin-stat';
 import { db } from '@/lib/db';
 import { formatISTDateTime } from '@/lib/datetime';
 import Link from 'next/link';
+import { Suspense } from 'react';
 import { Activity } from 'lucide-react';
 
 export const dynamic = 'force-dynamic';
 
 export default async function AdminDashboardPage() {
   await requireAdminPage();
-  const [
-    [students],
-    publishedDictations,
-    totalAttempts,
-    recentAttempts,
-    capacity,
-  ] = await Promise.all([
-    db.$queryRaw<{ total: number; active: number }[]>`
-      SELECT count(*)::int AS total,
-             count(*) FILTER (WHERE p.status = 'ACTIVE' AND u.banned = false)::int AS active
-      FROM "StudentProfile" p JOIN "user" u ON u.id = p."userId"
-    `,
-    db.dictation.count({ where: { status: 'PUBLISHED' } }),
-    db.typingAttempt.count(),
-    db.typingAttempt.findMany({
-      take: 5,
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      select: {
-        id: true,
-        createdAt: true,
-        wpm: true,
-        accuracy: true,
-        dictation: { select: { title: true } },
-        student: {
-          select: {
-            user: {
-              select: { name: true },
-            },
-          },
-        },
-      },
-    }),
-    getStorageCapacity().catch(() => null),
-  ]);
+  const [overview] = await db.$queryRaw<{
+    students: number; active: number; published: number; results: number;
+    recent: { id: string; createdAt: string; wpm: number; accuracy: number; title: string | null; name: string }[];
+  }[]>`
+    WITH recent AS (
+      SELECT id, "createdAt", wpm, accuracy, "dictationId", "studentId"
+      FROM "TypingAttempt" ORDER BY "createdAt" DESC, id DESC LIMIT 5
+    )
+    SELECT count(*)::int AS students,
+           count(*) FILTER (WHERE p.status = 'ACTIVE' AND u.banned = false)::int AS active,
+           (SELECT count(*)::int FROM "Dictation" WHERE status = 'PUBLISHED') AS published,
+           (SELECT count(*)::int FROM "TypingAttempt") AS results,
+           COALESCE((
+             SELECT jsonb_agg(jsonb_build_object(
+               'id', r.id, 'createdAt', r."createdAt", 'wpm', r.wpm, 'accuracy', r.accuracy,
+               'title', d.title, 'name', author.name
+             ) ORDER BY r."createdAt" DESC, r.id DESC)
+             FROM recent r
+             JOIN "StudentProfile" student ON student.id = r."studentId"
+             JOIN "user" author ON author.id = student."userId"
+             LEFT JOIN "Dictation" d ON d.id = r."dictationId"
+           ), '[]'::jsonb) AS recent
+    FROM "StudentProfile" p JOIN "user" u ON u.id = p."userId"
+  `;
 
   return (
     <div className="space-y-6">
@@ -53,22 +44,18 @@ export default async function AdminDashboardPage() {
         description="Students, dictations and the saved dictation results."
       />
 
-      {(!capacity || capacity.level !== 'normal') && (
-        <p role="status" className="text-sm">
-          {capacity
-            ? `Storage ${capacity.level} (${capacity.percent.toFixed(1)}% of the configured allowance). Check Neon project usage.`
-            : 'Storage capacity could not be checked. Check Neon project usage.'}
-        </p>
-      )}
+      <Suspense fallback={null}>
+        <StorageCapacityNotice />
+      </Suspense>
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <AdminStat
           label="Students"
-          value={students.total}
-          hint={`${students.active} active`}
+          value={overview.students}
+          hint={`${overview.active} active`}
         />
-        <AdminStat label="Dictations" value={publishedDictations} hint="published" />
-        <AdminStat label="Attempts" value={totalAttempts} hint="dictation only" />
+        <AdminStat label="Dictations" value={overview.published} hint="published" />
+        <AdminStat label="Saved results" value={overview.results} hint="dictation only" />
       </div>
 
       {/* Recent activity */}
@@ -83,14 +70,14 @@ export default async function AdminDashboardPage() {
           </Link>
         </div>
 
-        {recentAttempts.length === 0 ? (
+        {overview.recent.length === 0 ? (
           <p className="text-muted-foreground">
             No results saved yet. Students will appear here once they
             complete their first dictation.
           </p>
         ) : (
           <div className="space-y-3">
-            {recentAttempts.map((attempt) => (
+            {overview.recent.map((attempt) => (
               <div
                 key={attempt.id}
                 className="flex items-center justify-between rounded-2xl border border-border/50 bg-surface/30 px-3 py-3 transition-colors hover:border-brand/20 hover:bg-surface/50"
@@ -101,10 +88,10 @@ export default async function AdminDashboardPage() {
                   </span>
                   <div>
                     <div className="font-medium">
-                      {attempt.student.user.name}
+                      {attempt.name}
                     </div>
                     <div className="text-sm text-muted-foreground">
-                      {attempt.dictation?.title ?? 'Dictation unavailable'} ·{' '}
+                      {attempt.title ?? 'Dictation unavailable'} ·{' '}
                       {formatISTDateTime(attempt.createdAt)}
                     </div>
                   </div>
@@ -124,3 +111,16 @@ export default async function AdminDashboardPage() {
   );
 }
 
+
+async function StorageCapacityNotice() {
+  const capacity = await getStorageCapacity().catch(() => null);
+  if (capacity?.level === 'normal') return null;
+
+  return (
+    <p role="status" className="text-sm">
+      {capacity
+        ? `Storage ${capacity.level} (${capacity.percent.toFixed(1)}% of the configured allowance). Check Neon project usage.`
+        : 'Storage capacity could not be checked. Check Neon project usage.'}
+    </p>
+  );
+}

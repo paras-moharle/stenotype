@@ -11,7 +11,10 @@ import {
   type ReactNode,
 } from 'react';
 
+import { usePracticeDeparture } from '@/components/typing/practice-departure';
+import { withBrowserSessionLock } from './browser-session-lock';
 import { signInFailure } from './auth-errors';
+import { sessionChangedMessage, sessionIntentHeader } from './session-intent';
 import { SESSION_RENEWAL_SECONDS } from './auth-config';
 
 export type AppUser = {
@@ -23,22 +26,28 @@ export type AppUser = {
 
 type AuthContextValue = {
   user: AppUser | null;
-  isAuthenticated: boolean;
-  isLoading: boolean;
+  sessionId?: string;
   signIn: (email: string, password: string) => Promise<AppUser>;
   signOut: () => Promise<void>;
   signingOut: boolean;
+  logoutError: string;
+  sessionExpired: boolean;
+  recheckSession: () => void;
+  sessionCheck: 'idle' | 'pending' | 'valid' | 'unavailable' | 'ended' | 'different';
+  guestWorkspaceAvailable: boolean;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-/**
- * Cross-tab sign-out signal. The `storage` event only fires in *other*
- * tabs, so a tab that was left open on the dashboard drops its local
- * user state and bounces to /login as soon as one tab signs out.
- */
-const SIGNED_OUT_KEY = 'stenotype:signed-out-at';
-const SIGNED_OUT_TTL_MS = 10_000;
+const SESSION_CHANGED = 'stenotype:session-changed';
+
+export function notifySessionChanged(change: 'signed-in' | 'signed-out') {
+  try {
+    localStorage.setItem(SESSION_CHANGED, JSON.stringify({ change, at: Date.now(), id: crypto.randomUUID() }));
+  } catch {
+    // Session changes still apply through the server cookie.
+  }
+}
 
 /**
  * Shares the signed-in user across a route area.
@@ -48,110 +57,142 @@ const SIGNED_OUT_TTL_MS = 10_000;
  * fetch `/api/auth/get-session` a second time just to paint the header,
  * and there is no "Sign in" flash before the real name appears.
  *
- * Public pages mount it without a seed and fetch once on navigation.
+ * Public pages use a guest seed and never fetch identity on mount.
  */
 export function AuthProvider({
   children,
   initialUser,
+  initialSessionId,
   renewSessionAt,
 }: {
   children: ReactNode;
   /**
    * Server-provided user. `null` means "definitely signed out" and also
-   * skips the fetch. Omit it to let the provider fetch.
+   * requires no session request.
    */
-  initialUser?: AppUser | null;
+  initialUser: AppUser | null;
+  initialSessionId?: string;
   renewSessionAt?: number;
 }) {
-  const seeded = initialUser !== undefined;
-  const [user, setUser] = useState<AppUser | null>(initialUser ?? null);
-  const [isLoading, setIsLoading] = useState(!seeded);
   const [signingOut, setSigningOut] = useState(false);
+  const [logoutError, setLogoutError] = useState('');
+  const [guestWorkspaceAvailable, setGuestWorkspaceAvailable] = useState(false);
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const [sessionCheck, setSessionCheck] = useState<AuthContextValue['sessionCheck']>('idle');
   const logoutPending = useRef(false);
+  const departure = usePracticeDeparture();
+  const checks = useRef<{ cancel: () => void; check: (manual: boolean) => void } | null>(null);
+  const ownerId = initialUser?.id;
+  const [checkedSession, setCheckedSession] = useState<{ initial: string | undefined; id: string }>();
+  const sessionId = checkedSession && checkedSession.initial === initialSessionId ? checkedSession.id : initialSessionId;
 
-  const refresh = useCallback(async () => {
-    try {
-      const res = await fetch('/api/auth/get-session', {
-        method: 'GET',
-        signal: AbortSignal.timeout(15_000),
-        credentials: 'same-origin',
-        cache: 'no-store',
-      });
+  useEffect(() => {
+    let eligibleAt = renewSessionAt ?? Infinity;
+    let inFlight: AbortController | null = null;
+    let ended = false;
+    const cancel = () => { inFlight?.abort(); inFlight = null; };
 
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
-        setUser(data?.user ?? null);
+    function sessionChanged(change?: 'signed-in' | 'signed-out') {
+      if (!ownerId && change === 'signed-out') {
+        setGuestWorkspaceAvailable(false);
         return;
       }
-
-      // Only a 401 means the session is genuinely dead. A 429/500/503
-      // is transient — keep whatever we already know instead of
-      // flashing the user out on a hiccup.
-      if (res.status === 401) setUser(null);
-    } catch {
-      /* network hiccup — keep the current state */
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (seeded) return;
-    // The provider is seeded once per mount; refresh() writes the result.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    refresh();
-  }, [seeded, refresh]);
-
-  // Reads in server renders cannot emit cookies. Renew an eligible
-  // session in a browser request, only when there is foreground activity.
-  useEffect(() => {
-    if (renewSessionAt === undefined) return;
-    let eligibleAt = renewSessionAt;
-    let pending = false;
-    const controller = new AbortController();
-    const renew = async () => {
-      if (pending || logoutPending.current || document.visibilityState !== 'visible' || Date.now() < eligibleAt) return;
-      pending = true;
-      // Avoid sending another request on every key if connectivity is down.
-      eligibleAt = Date.now() + 60_000;
-      try {
-        const response = await fetch('/api/auth/get-session', { cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) });
-        if (!response.ok || controller.signal.aborted || logoutPending.current) return;
-        const data = await response.json();
-        if (!controller.signal.aborted && !logoutPending.current && data?.session?.updatedAt) {
-          eligibleAt = new Date(data.session.updatedAt).getTime() + SESSION_RENEWAL_SECONDS * 1000;
+      ended = true;
+      if (departure?.isGuarded()) {
+        if (ownerId) {
+          setSessionExpired(true);
+          setSessionCheck(change === 'signed-out' ? 'ended' : 'idle');
+        } else if (change === 'signed-in') {
+          setGuestWorkspaceAvailable(true);
         }
+        return;
+      }
+      // A document request clears account-specific router state. The server
+      // selects the role and destination using the actual cookie.
+      if (change === 'signed-in' || (change === 'signed-out' && ownerId)) {
+        window.location.replace('/login');
+      } else if (ownerId) {
+        window.location.reload();
+      }
+    }
+
+    async function check(manual: boolean) {
+      if (!ownerId || logoutPending.current ||
+        (!manual && (inFlight || ended || document.visibilityState !== 'visible' || Date.now() < eligibleAt))) return;
+      if (manual) cancel();
+      const controller = new AbortController();
+      inFlight = controller;
+      eligibleAt = Date.now() + 60_000;
+      if (manual) setSessionCheck('pending');
+      try {
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
+        const response = await withBrowserSessionLock(() => fetch('/api/auth/get-session', {
+          cache: 'no-store', signal,
+        }), signal);
+        if (!response.ok && response.status !== 401) throw new Error('Session unavailable');
+        const data = response.status === 401 ? null : await response.json();
+        if (controller.signal.aborted || logoutPending.current) return;
+        if (data === null || data?.user?.banned || (data?.user?.id && data.user.id !== ownerId)) {
+          ended = true;
+          if (departure?.isGuarded() || manual) {
+            setSessionExpired(true);
+            setSessionCheck(data?.user?.id && data.user.id !== ownerId ? 'different' : 'ended');
+          } else {
+            window.location.replace('/login');
+          }
+          return;
+        }
+        if (data?.user?.id !== ownerId || typeof data?.session?.id !== 'string' ||
+            typeof data?.session?.updatedAt !== 'string') throw new Error('Session unavailable');
+        setCheckedSession({ initial: initialSessionId, id: data.session.id });
+        ended = false;
+        eligibleAt = Date.parse(data.session.updatedAt) + SESSION_RENEWAL_SECONDS * 1000;
+        setSessionExpired(false);
+        if (manual) setSessionCheck('valid');
       } catch {
-        // A transport failure does not imply revocation.
+        if (manual && !controller.signal.aborted) setSessionCheck('unavailable');
       } finally {
-        pending = false;
+        if (inFlight === controller) inFlight = null;
+      }
+    }
+
+    checks.current = { cancel, check };
+    const renew = () => void check(false);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== SESSION_CHANGED || !event.newValue) return;
+      try {
+        const { at, change } = JSON.parse(event.newValue);
+        if (!Number.isFinite(at) || Math.abs(Date.now() - at) > 10_000 ||
+            (change !== 'signed-in' && change !== 'signed-out')) return;
+        cancel();
+        sessionChanged(change);
+      } catch {
+        // Ignore messages from unrelated or older clients.
       }
     };
-    void renew();
-    document.addEventListener('visibilitychange', renew);
-    window.addEventListener('pointerdown', renew, { passive: true });
-    window.addEventListener('keydown', renew, { passive: true });
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) { cancel(); sessionChanged(); }
+    };
+    if (ownerId) {
+      renew();
+      document.addEventListener('visibilitychange', renew);
+      window.addEventListener('pointerdown', renew, { passive: true });
+      window.addEventListener('keydown', renew, { passive: true });
+    }
+    window.addEventListener('pageshow', restore);
+    window.addEventListener('storage', onStorage);
     return () => {
-      controller.abort();
+      cancel();
+      checks.current = null;
       document.removeEventListener('visibilitychange', renew);
       window.removeEventListener('pointerdown', renew);
       window.removeEventListener('keydown', renew);
+      window.removeEventListener('pageshow', restore);
+      window.removeEventListener('storage', onStorage);
     };
-  }, [renewSessionAt]);
+  }, [departure, initialSessionId, ownerId, renewSessionAt]);
 
-  // Sign out in one tab → drop the user in every other tab.
-  useEffect(() => {
-    const onStorage = (event: StorageEvent) => {
-      if (event.key !== SIGNED_OUT_KEY || !event.newValue) return;
-      const at = Number(event.newValue);
-      if (!Number.isFinite(at) || Date.now() - at > SIGNED_OUT_TTL_MS) return;
-      setUser(null);
-      window.location.replace('/login');
-    };
-
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, []);
+  const recheckSession = useCallback(() => checks.current?.check(true), []);
 
   /**
    * Sign in against the server. Credentials are checked server-side
@@ -164,26 +205,32 @@ export function AuthProvider({
   const signIn = useCallback(async (email: string, password: string) => {
     let res: Response;
     try {
-      res = await fetch('/api/auth/sign-in/email', {
+      const request = () => fetch('/api/auth/sign-in/email', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
         signal: AbortSignal.timeout(30_000),
       });
+      // Tabs share the cookie jar. Hold the origin-wide lock from the
+      // first request through its retry so both tabs observe the same token.
+      res = await withBrowserSessionLock(async () => {
+        const response = await request();
+        return response.status === 428 && navigator.locks ? request() : response;
+      });
     } catch {
       throw new Error('Sign-in could not be confirmed. Reload the sign-in page to check your session before trying again.');
     }
 
-    if (!res.ok) throw new Error(signInFailure(res.status, await res.json().catch(() => null)));
+    if (!res.ok) throw new Error(signInFailure(res.status, await res.json().catch(() => null), res.headers.get('Retry-After')));
 
     const data = await res.json();
     const signedIn = data?.user as AppUser | undefined;
     if (!signedIn) {
       throw new Error('Sign-in is temporarily unavailable. Try again shortly.');
     }
-    setUser(signedIn);
 
+    notifySessionChanged('signed-in');
     return signedIn;
   }, []);
 
@@ -197,60 +244,57 @@ export function AuthProvider({
    * the user straight back to their dashboard.
    */
   const signOut = useCallback(async () => {
-    if (logoutPending.current) return;
+    if (!sessionId || logoutPending.current || departure?.confirmDeparture() === false) return;
+    setLogoutError('');
     logoutPending.current = true;
     setSigningOut(true);
-    const post = (url: string) =>
-      fetch(url, {
+    checks.current?.cancel();
+    let signedOut = false;
+    let stale = false;
+    try {
+      const response = await withBrowserSessionLock(() => fetch('/api/auth/sign-out', {
         method: 'POST',
         credentials: 'same-origin',
         cache: 'no-store',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', [sessionIntentHeader]: sessionId },
         body: JSON.stringify({}),
         signal: AbortSignal.timeout(30_000),
-      });
-
-    const attempt = async (url: string) => {
-      try {
-        const res = await post(url);
-        return res.ok;
-      } catch {
-        return false;
-      }
-    };
-
-    const signedOut =
-      await attempt('/api/auth/sign-out');
+      }));
+      signedOut = response.ok;
+      stale = response.status === 409;
+    } catch {
+      // An interrupted response does not confirm server-side revocation.
+    }
 
     if (!signedOut) {
       // Do NOT pretend the session ended. The cookie is HttpOnly, so a
       // live session would silently sign the user straight back in and
       // look like "sign out does nothing".
-      window.location.replace('/login?signout=failed');
+      logoutPending.current = false;
+      setSigningOut(false);
+      setLogoutError(stale ? sessionChangedMessage : 'Sign-out could not be confirmed. Check your session before trying again.');
       return;
     }
 
-    setUser(null);
-
-    try {
-      localStorage.setItem(SIGNED_OUT_KEY, String(Date.now()));
-    } catch {
-      /* storage disabled */
-    }
-
+    departure?.releaseDocument();
+    notifySessionChanged('signed-out');
     window.location.replace('/login');
-  }, []);
+  }, [departure, sessionId]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
-      user,
-      isAuthenticated: user !== null,
-      isLoading,
+      user: signingOut || sessionExpired ? null : initialUser,
+      sessionId,
       signIn,
       signOut,
       signingOut,
+      logoutError,
+      sessionExpired,
+      recheckSession,
+      sessionCheck,
+      guestWorkspaceAvailable,
     }),
-    [user, isLoading, signIn, signOut, signingOut]
+    [initialUser, sessionId, signIn, signOut, signingOut, logoutError, sessionExpired, recheckSession, sessionCheck, guestWorkspaceAvailable]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
@@ -262,4 +306,8 @@ export function useAuth(): AuthContextValue {
     throw new Error('useAuth must be used within <AuthProvider>');
   }
   return ctx;
+}
+
+export function useOptionalAuth(): AuthContextValue | null {
+  return useContext(AuthContext);
 }

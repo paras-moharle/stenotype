@@ -1,3 +1,5 @@
+import { authorizedAdminMutation } from '@/lib/admin/authorized-mutation';
+import { timeAdminMutation } from '@/lib/admin/mutation-timing';
 import { z } from 'zod';
 import { rejectStorageGrowth } from '@/lib/db-capacity';
 import { readJson } from '@/lib/mutation-request';
@@ -35,7 +37,7 @@ export async function GET(
     : NextResponse.json(NOT_FOUND, { status: 404 });
 }
 
-export async function PUT(
+async function putRoute(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -88,7 +90,7 @@ export async function PUT(
   const newPublication = nextStatus === 'PUBLISHED' && (existing.status !== 'PUBLISHED' || recordingChanged);
   const previousPublication = newPublication ? null : existing.publishedAt;
   try {
-    const dictation = await db.$transaction(async (tx) => {
+    const dictation = await authorizedAdminMutation(gate, async (tx) => {
       const updated = await tx.dictation.update({
         where: { id, updatedAt: existing.updatedAt },
         data: {
@@ -124,7 +126,7 @@ export async function PUT(
   }
 }
 
-export async function DELETE(
+async function deleteRoute(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -156,7 +158,7 @@ export async function DELETE(
   }
 
   try {
-    await db.dictation.delete({ where: { id } });
+    await authorizedAdminMutation(gate, tx => tx.dictation.delete({ where: { id } }));
   } catch (error) {
     if (isNotFoundError(error)) {
       return NextResponse.json(NOT_FOUND, { status: 404 });
@@ -175,7 +177,7 @@ export async function DELETE(
 
 const purgeSchema = z.object({ confirmTitle: z.string().min(1).max(200), expectedResults: z.number().int().nonnegative() });
 
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function postRoute(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const gate = await requireAdmin(request);
   if (!gate.ok) return gate.response;
   const body = await readJson(request, 16_384);
@@ -183,7 +185,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const parsed = purgeSchema.safeParse(body.data);
   if (!parsed.success) return NextResponse.json({ error: 'Invalid deletion confirmation.' }, { status: 400 });
   const { id } = await params;
-  const result = await db.$transaction(async tx => {
+  const result = await authorizedAdminMutation(gate, async tx => {
     const [dictation] = await tx.$queryRaw<{ title: string }[]>`
       SELECT "title" FROM "Dictation" WHERE "id" = ${id} FOR UPDATE
     `;
@@ -198,3 +200,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (result === 'stale') return NextResponse.json({ error: 'The dictation or result count changed. Reload before confirming again.' }, { status: 409 });
   return NextResponse.json({ success: true, deletedResults: result });
 }
+
+export const PUT = timeAdminMutation('dictation.update', putRoute);
+
+export const DELETE = timeAdminMutation('dictation.delete', deleteRoute);
+
+export const POST = timeAdminMutation('dictation.purge', postRoute);
