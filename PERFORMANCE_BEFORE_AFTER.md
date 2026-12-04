@@ -384,3 +384,55 @@ startup effect explains why those aggregate tails differ from the
 already-active 30-minute run. The final code did not repeat the full
 30-minute soak after those two narrow changes. Its loopback sign-out
 sample took 11 ms with one checkout.
+
+## Authenticated Home restoration hotfix
+
+Baseline was the content of main at `cf556324ab87237cf71e7de273274dabeeb71ac4`.
+GitHub reported a successful Vercel deploy for that revision. The live
+public domain responded from Vercel. Its active alias SHA and the reported
+authenticated 10–15 second incident still need hosted verification.
+
+Chromium production builds used the same synthetic accounts and local
+PostgreSQL fixture. A TCP relay added about 130 ms to each database round
+trip. Ready meant the final workspace heading and sidebar were visible
+after document parsing and two rendering frames. The 15 warm samples per
+role and route give a directional p50 and a p95 near the largest sample.
+
+| Existing session, 130 ms DB RTT | Before p50 / p95 | After p50 / p95 |
+| --- | ---: | ---: |
+| Admin through Home | 483 / 541 ms | 350 / 397 ms |
+| Student through Home | 483 / 518 ms | 350 / 367 ms |
+| Direct Admin Overview | 349 / 351 ms | 350 / 366 ms |
+| Direct Student Dashboard | 333 / 350 ms | 350 / 367 ms |
+
+One idle-pool sample per role after 11 seconds of inactivity yielded Admin
+927 → 745 ms and Student 907 → 771 ms. Home redirect TTFB fell from
+559 → 3 ms and 547 → 4 ms. The cold connection moved to the destination,
+where PostgreSQL checkout was about 400 ms and two serial queries took
+about 133–134 ms each. Warm Home restoration with a role preference removes
+one of the three serial queries. The preference selects a redirect only.
+The dashboard still authorizes the session, role and device in the database.
+The first visit from an existing browser that lacks the preference uses
+the authoritative Home entry before setting the preference at the workspace.
+
+A separate read-only probe of the guarded disposable Neon endpoint used
+three fresh connections per TLS negotiation mode. Standard TLS negotiation
+took 1,841–2,103 ms to connect and direct TLS took 1,237–1,332 ms. The
+18 driver round trips for a trivial query were 213–312 ms while PostgreSQL
+reported 0.017–0.084 ms of execution. This was measured from the workstation
+and includes client-to-database network cost, unlike a same-region hosted
+invocation. It did not use production credentials or student data.
+
+Fresh app processes on the same 130 ms fixture reached a hydrated, actionable
+sidebar in 906 ms (Admin from Home), 914 ms (direct Admin), 892 ms (Student
+from Home), and 917 ms (direct Student). These are individual samples
+after an independent static readiness probe, with process launch timing
+excluded. The local diagnostic Server-Timing recorded zero statements
+on the role-based redirect and two statements on each dashboard. The first
+dashboard checkout took 399–400 ms and its two statements took 265–267 ms.
+
+The loopback Chromium mobile workflow reached typing readiness in 412 ms
+after opening the picker and searching. An evaluated long dictation and its
+version-2 worker review were usable 104 ms after clicking Finish, and the
+saved comparison took 40 ms to open. Switching between prepared Custom
+passages at the five-item limit took 34 ms. These are individual samples.

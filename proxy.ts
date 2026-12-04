@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { workspaceHomeEntryHeader, workspacePreferenceCookie } from './lib/workspace-entry';
 
 /**
  * First gate for protected areas (Next.js 16 "proxy" file).
@@ -25,6 +26,13 @@ export function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
   if (path === '/' || path === '/about' || path === '/typing') {
     if (!hasSession) return NextResponse.next();
+    const role = request.cookies.get(workspacePreferenceCookie)?.value;
+    if (path === '/' && request.nextUrl.searchParams.get('restore') !== 'checked' &&
+      (role === 'student' || role === 'admin')) {
+      const destination = new URL(role === 'admin' ? '/admin' : '/student/dashboard', request.url);
+      destination.searchParams.set('restore', 'home');
+      return NextResponse.redirect(destination, { headers: { 'Cache-Control': 'private, no-store' } });
+    }
     const destination = request.nextUrl.clone();
     destination.pathname = '/session-entry/' + (path.slice(1) || 'home');
     return NextResponse.rewrite(destination, { headers: { 'Cache-Control': 'private, no-store' } });
@@ -34,7 +42,13 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL('/login', request.url));
   }
 
-  return NextResponse.next();
+  const isRestoringHome = (path === '/admin' || path === '/student/dashboard') &&
+    request.nextUrl.searchParams.get('restore') === 'home';
+  if (!isRestoringHome && !request.headers.has(workspaceHomeEntryHeader)) return NextResponse.next();
+  const headers = new Headers(request.headers);
+  headers.delete(workspaceHomeEntryHeader);
+  if (isRestoringHome) headers.set(workspaceHomeEntryHeader, '1');
+  return NextResponse.next({ request: { headers } });
 }
 
 export const config = {
