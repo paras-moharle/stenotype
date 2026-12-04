@@ -86,6 +86,21 @@ test('extras retain position and cannot cover a missing punctuation token', () =
   assert.equal(omitted.score.completion, 91);
 });
 
+test('a local omission is still found with a single following anchor and extra punctuation', () => {
+  const short = evaluate('Alpha beta delta', 'Alpha delta');
+  assert.deepEqual(matches(short.alignment), [[0, 0], [2, 1]]);
+  assert.deepEqual(summarize(short.changes.missed), [[1, 'beta', null]]);
+  assert.equal(short.changes.notReached.length, 0);
+
+  const punct = evaluate('Alpha beta delta', 'Alpha ! delta');
+  assert.deepEqual(matches(punct.alignment), [[0, 0], [2, 2]]);
+  assert.deepEqual(summarize(punct.changes.missed), [[1, 'beta', null]]);
+  assert.deepEqual(summarize(punct.changes.extra), [[2, null, '!']]);
+  assert.equal(punct.score.words.incorrect, 0);
+  assert.equal(punct.score.punctuation.extra, 1);
+  assert.equal(punct.changes.notReached.length, 0);
+});
+
 test('repeated phrases retain their first valid position', () => {
   const { alignment, changes } = evaluate('Go now then go now and finish', 'Go now go now and finish');
   assert.deepEqual(matches(alignment), [[0, 0], [1, 1], [3, 2], [4, 3], [5, 4], [6, 5]]);

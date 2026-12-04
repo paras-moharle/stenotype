@@ -297,24 +297,10 @@ export function countScoredWords(text: string): number {
  * suffix for historical compatibility. In version 2 the unattempted
  * tail is free, so a distant repeat cannot save the cost of its tail.
  *
- * Substitution cost is kind-aware:
- *   - identical token            -> 0
- *   - same kind (word/word or
- *     punctuation/punctuation)   -> 1
- *   - different kind             -> 2
- *
- * Without the kind penalty, a missing punctuation mark next to a
- * mistyped word tied with a cross-kind substitution and the DP could
- * charge the word to the punctuation slot ("dog. Don't" typed as
- * "dog Dont" reported the period as wrong and "Don't" as missed).
- * Charging 2 makes the cross-kind substitution no cheaper than separate
- * edits. Traceback prefers same-kind substitutions and separate edits.
+ * Cross-kind substitutions cost the same as a deletion plus an insertion,
+ * so traceback can report those edits separately. This keeps a mistyped
+ * word next to an omitted punctuation mark attributed to its word slot.
  */
-function tokenSubstitutionCost(referenceToken: Token, typedToken: Token): number {
-  if (referenceToken.text === typedToken.text) return 0;
-  return referenceToken.kind === typedToken.kind ? 1 : 2;
-}
-
 function alignTokens(
   reference: Token[],
   typed: Token[],
@@ -322,7 +308,7 @@ function alignTokens(
 ): TokenAlignmentOp[] {
   const partial = version === DICTATION_SCORE_VERSION;
   const insertCost = (token: Token) => !partial ? 1 : token.kind === 'word' ? 3 : 2;
-  const deleteCost = (token: Token) => partial && token.kind === 'word' ? 3 : 1;
+  const deleteCost = (token: Token) => partial && token.kind === 'word' ? 2 : 1;
   const substitutionScale = partial ? 2 : 1;
   const n = reference.length;
   const m = typed.length;
@@ -379,13 +365,14 @@ function alignTokens(
           dp[row + j] = j === tn ? 0 : dp[row + j + 1] + insertCost(typed[tStart + j]);
         } else if (j === tn) {
           // An untouched tail costs nothing. Skipping words to reach a
-          // later match costs more per word than a substitution.
+          // later match still costs as much per word as a substitution.
           dp[row + j] = partial ? 0 : rn - i;
         } else {
-          const cost = substitutionScale * tokenSubstitutionCost(
-            reference[rStart + i],
-            typed[tStart + j]
-          );
+          const refToken = reference[rStart + i];
+          const typedToken = typed[tStart + j];
+          const cost = refToken.text === typedToken.text ? 0
+            : refToken.kind === typedToken.kind ? substitutionScale
+              : deleteCost(refToken) + insertCost(typedToken);
           const diagonal = dp[(i + 1) * width + (j + 1)] + cost;
           const deletion = dp[(i + 1) * width + j] + deleteCost(reference[rStart + i]);
           const insertion = dp[row + j + 1] + insertCost(typed[tStart + j]);
@@ -397,6 +384,7 @@ function alignTokens(
 
     let i = 0;
     let j = 0;
+    let matched = prefix > 0;
 
     while (i < rn || j < tn) {
       const here = dp[i * width + j];
@@ -413,12 +401,22 @@ function alignTokens(
             refIndex: rStart + i,
             typedIndex: tStart + j,
           });
+          matched = true;
           i += 1;
           j += 1;
           continue;
         }
 
-        // 2. same-kind substitution (cost 1)
+        // An adjacent exact match following an earlier anchor breaks a tie
+        // in favor of a local omission. An unmatched opening stays positional.
+        if (partial && matched && i + 1 < rn && reference[rStart + i + 1].text === typedToken.text &&
+          dp[(i + 1) * width + j] + deleteCost(refToken) === here) {
+          ops.push({ type: 'delete', refIndex: rStart + i });
+          i += 1;
+          continue;
+        }
+
+        // 2. same-kind substitution
         if (
           refToken.kind === typedToken.kind &&
           diagonal + substitutionScale === here

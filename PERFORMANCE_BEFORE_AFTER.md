@@ -431,8 +431,8 @@ excluded. The local diagnostic Server-Timing recorded zero statements
 on the role-based redirect and two statements on each dashboard. The first
 dashboard checkout took 399–400 ms and its two statements took 265–267 ms.
 
-The loopback Chromium mobile workflow reached typing readiness in 412 ms
+The loopback Chromium mobile workflow reached typing readiness in 406 ms
 after opening the picker and searching. An evaluated long dictation and its
-version-2 worker review were usable 104 ms after clicking Finish, and the
-saved comparison took 40 ms to open. Switching between prepared Custom
-passages at the five-item limit took 34 ms. These are individual samples.
+version-2 worker review were usable 110 ms after clicking Finish, and the
+saved comparison reached its own worker-ready marker in 95 ms. Switching between prepared Custom
+passages at the five-item limit took 51 ms. These are individual samples.
