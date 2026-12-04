@@ -524,6 +524,15 @@ test('authenticated catalog actions load the exact dictation, leaving the active
     assert.equal(history.attempts.length, 1);
     return history.attempts[0];
   };
+  await cdp.focus("document.querySelector('[data-typing-input]')");
+  await cdp.send('Input.insertText', { text: transcript.slice(0, 3) });
+  const attemptRequests = "performance.getEntriesByType('resource').filter(entry => new URL(entry.name).pathname === '/api/attempts').length";
+  const priorRequests = await cdp.evaluate(attemptRequests);
+  await cdp.click(finish);
+  await cdp.waitFor("document.body.textContent.includes('Type for at least 3 seconds and 10 characters')");
+  assert.equal(await cdp.evaluate("document.querySelector('[data-typing-input]').value"), transcript.slice(0, 3));
+  assert.equal(await cdp.evaluate(attemptRequests), priorRequests, 'early Finish should stay local');
+  await cdp.evaluate("document.querySelector('[data-typing-input]').select()");
   const first = await saveResult(transcript);
   assert.equal(first.accuracy, 100);
   const practiceReady = async () => {
@@ -577,6 +586,8 @@ test('authenticated catalog actions load the exact dictation, leaving the active
     method: 'PUT', headers: { ...headers, Cookie: admin }, body: JSON.stringify({ status: 'DRAFT' }),
   });
   assert.equal(revoked.status, 200);
+  // Exercise the server-side revision guard with a valid timing sample.
+  await cdp.waitFor("Number(document.querySelector('[data-typing-clock]')?.textContent.split(':').at(-1)) >= 3");
   await cdp.click("Array.from(document.querySelectorAll('button')).find(button => button.textContent.trim() === 'Finish and evaluate')");
   await cdp.waitFor("document.body.textContent.includes('This dictation revision is unavailable')");
   await cdp.click("Array.from(document.querySelectorAll('summary')).find(item => item.textContent === 'Copy your transcription')");

@@ -240,6 +240,19 @@ export function normalizeText(input: string): string {
   return input.replace(/\s+/g, ' ').trim();
 }
 
+/** Cheap validation shared by the typing controls and the authoritative API. */
+export function dictationSubmissionProblem(typed: string, elapsedMs: number): string | null {
+  const characters = normalizeText(typed).length;
+  if (characters === 0) return 'Nothing was typed. This attempt was not recorded.';
+  if (elapsedMs < MIN_SCORED_ELAPSED_MS || characters < MIN_SCORED_TYPED_CHARS) {
+    return 'Type for at least 3 seconds and 10 characters to record an attempt.';
+  }
+  if (characters / 5 / (elapsedMs / 60_000) > MAX_PLAUSIBLE_WPM) {
+    return 'That speed is not realistically possible.';
+  }
+  return null;
+}
+
 export type ScoringEnvelope = { maxCharacters: number; maxItems: number };
 
 /** Worst-case size of each matrix before identical edges are removed. */

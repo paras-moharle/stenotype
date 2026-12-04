@@ -41,6 +41,7 @@ import { Button } from '@/components/ui/button';
 import {
   align,
   DICTATION_SCORE_VERSION,
+  dictationSubmissionProblem,
   buildLiveChars,
   countScoredWords,
   formatClock,
@@ -194,6 +195,7 @@ export default function TypingClient({
 
   const typed = attempt.phase === 'ready' ? '' : attempt.typed;
   const [inputLimitReached, setInputLimitReached] = useState(false);
+  const [submitProblem, setSubmitProblem] = useState<string | null>(null);
   const [compositionDraft, setCompositionDraft] = useState<string | null>(null);
   const composing = useRef(false);
   const compositionCommit = useRef<string | null>(null);
@@ -307,8 +309,14 @@ export default function TypingClient({
   }, [typed, state, mode, reference, finish]);
 
   const manualSubmit = useCallback(() => {
-    if (state === 'running') finish();
-  }, [state, finish]);
+    if (attempt.phase !== 'running') return;
+    const now = performance.now();
+    const problem = attempt.config.mode === 'dictation'
+      ? dictationSubmissionProblem(attempt.typed, Math.max(0, Math.round(now - attempt.startedAt)))
+      : null;
+    setSubmitProblem(problem);
+    if (!problem) dispatch({ type: 'finish', id: attempt.id, now });
+  }, [attempt]);
 
   // Monkeytype-style line movement: keep the active line inside a
   // fixed-height window instead of scrolling the whole page to the caret.
@@ -367,6 +375,7 @@ export default function TypingClient({
       return;
     }
     setInputLimitReached(false);
+    setSubmitProblem(null);
     const value = next.slice(0, typedCharCap(reference.length, MAX_ALIGN_CHARS));
     if (mode === 'dictation' && !dictation) return;
     const settings: AttemptConfig = config ?? (mode === 'dictation' && dictation
@@ -433,6 +442,7 @@ export default function TypingClient({
     compositionCommit.current = null;
     setCompositionDraft(null);
     setInputLimitReached(false);
+    setSubmitProblem(null);
     dispatch({ type: 'reset', id: attempt.id });
   }, [attempt.id]);
 
@@ -1033,6 +1043,10 @@ export default function TypingClient({
         </div>
       ) : null}
 
+      {!isFinished && submitProblem && (
+        <p role="status" className="text-sm text-destructive">{submitProblem}</p>
+      )}
+
       {hasReference && isFinished && alignment && (
         <div ref={resultRef}>
           <CompletionPanel
@@ -1083,7 +1097,7 @@ export default function TypingClient({
               )}
               <div className="mt-3 flex flex-wrap gap-2">
                 {alignmentError === 'worker' && <Button size="sm" onClick={retryAlignment}>Retry comparison</Button>}
-                {!isCounted && alignmentError !== 'worker' && !dictationScore.revisionUnavailable && <Button
+                {!isCounted && alignmentError !== 'worker' && dictationScore.retryable && <Button
                   size="sm"
                   className="gap-1.5"
                   onClick={mode === 'dictation' ? dictationScore.retry : restart}

@@ -11,6 +11,7 @@ type Settlement = {
   result?: RecordedAttempt;
   error?: string;
   revisionUnavailable?: boolean;
+  permanentFailure?: boolean;
 };
 
 export function useDictationSubmission(submission: Submission | null) {
@@ -35,6 +36,7 @@ export function useDictationSubmission(submission: Submission | null) {
           setSettled({
             submission: attempt, retry,
             error: response.status === 401 ? 'Your session expired. Sign in in another tab, then retry here.' : payload?.error ?? 'Could not score this attempt.',
+            permanentFailure: response.status === 400,
             revisionUnavailable: ['PRACTICE_UNAVAILABLE', 'PRACTICE_SUPERSEDED', 'PRACTICE_SUBMISSION_CONFLICT'].includes(payload?.code),
           });
           return;
@@ -56,6 +58,7 @@ export function useDictationSubmission(submission: Submission | null) {
     result: current?.result,
     error: current?.error,
     revisionUnavailable: current?.revisionUnavailable ?? false,
+    retryable: !current?.permanentFailure && !current?.revisionUnavailable,
     pending: Boolean(submission && !current),
     retry: () => setRetry((count) => count + 1),
   };
