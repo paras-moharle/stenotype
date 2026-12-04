@@ -73,7 +73,7 @@ export function ReferenceReview({ review, transcript = false }: {
 
 const MISTAKES_PER_PAGE = 20;
 
-function MistakeTable({ items }: { items: Review['attempted'] }) {
+export function MistakeTable({ items }: { items: Review['attempted'] }) {
   const mistakes = useMemo(() => items.filter(item => item.tone !== 'correct'), [items]);
   const [open, setOpen] = useState(false);
   const [limit, setLimit] = useState(MISTAKES_PER_PAGE);

@@ -3,7 +3,7 @@ import type { ScoreResult } from '@/lib/typing/scoring';
 import type { PracticeTicket } from '@/lib/typing/attempt';
 
 type RecordedScore = Pick<ScoreResult, 'accuracy' | 'completion' | 'netWpm' | 'rawWpm' | 'scored' | 'words' | 'punctuation'>;
-type RecordedAttempt = { attemptId: string; reference: string; score: RecordedScore };
+type RecordedAttempt = { attemptId: string; reference: string; score: RecordedScore; scoreVersion?: number | null };
 type Submission = PracticeTicket & { passageId: string; typed: string; elapsedMs: number };
 type Settlement = {
   submission: Submission;

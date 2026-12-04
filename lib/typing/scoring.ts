@@ -66,7 +66,7 @@ export type TokenStats = {
   correct: number;
   /** Reference tokens paired with a different typed token. */
   incorrect: number;
-  /** Reference tokens with no paired typed token (skipped + tail). */
+  /** Skipped reference tokens. Version 1 also counts the untouched tail. */
   missed: number;
   /** Typed tokens with no paired reference token. */
   extra: number;
@@ -98,7 +98,11 @@ export type TokenDiffEntry = {
   tokenKind: TokenKind;
 };
 
+export const DICTATION_SCORE_VERSION = 2;
+export type ScoreVersion = 1 | typeof DICTATION_SCORE_VERSION;
+
 export type AlignmentResult = {
+  version: ScoreVersion;
   reference: string;
   typed: string;
   /** Character-level ops (completion / errors only — not for review reach). */
@@ -289,8 +293,9 @@ export function countScoredWords(text: string): number {
 /**
  * Align scored tokens exactly. A substitution represents one wrong
  * token; insertions and deletions do not shift later exact matches.
- * Prefix/suffix trim anchors the alignment to the start, so typed
- * text matches the earliest occurrence, not a later repeat.
+ * Matching starts at the beginning. Version 1 also trims a common
+ * suffix for historical compatibility. In version 2 the unattempted
+ * tail is free, so a distant repeat cannot save the cost of its tail.
  *
  * Substitution cost is kind-aware:
  *   - identical token            -> 0
@@ -312,8 +317,13 @@ function tokenSubstitutionCost(referenceToken: Token, typedToken: Token): number
 
 function alignTokens(
   reference: Token[],
-  typed: Token[]
+  typed: Token[],
+  version: ScoreVersion,
 ): TokenAlignmentOp[] {
+  const partial = version === DICTATION_SCORE_VERSION;
+  const insertCost = (token: Token) => !partial ? 1 : token.kind === 'word' ? 3 : 2;
+  const deleteCost = (token: Token) => partial && token.kind === 'word' ? 3 : 1;
+  const substitutionScale = partial ? 2 : 1;
   const n = reference.length;
   const m = typed.length;
   const ops: TokenAlignmentOp[] = [];
@@ -330,6 +340,7 @@ function alignTokens(
 
   let suffix = 0;
   while (
+    !partial &&
     suffix < n - prefix &&
     suffix < m - prefix &&
     reference[n - 1 - suffix].text === typed[m - 1 - suffix].text
@@ -358,24 +369,26 @@ function alignTokens(
     const width = tn + 1;
     const size = (rn + 1) * width;
     const dp =
-      rn + tn < 0xffff ? new Uint16Array(size) : new Uint32Array(size);
+      (rn + tn) * 3 < 0xffff ? new Uint16Array(size) : new Uint32Array(size);
 
     for (let i = rn; i >= 0; i -= 1) {
       const row = i * width;
 
       for (let j = tn; j >= 0; j -= 1) {
         if (i === rn) {
-          dp[row + j] = tn - j;
+          dp[row + j] = j === tn ? 0 : dp[row + j + 1] + insertCost(typed[tStart + j]);
         } else if (j === tn) {
-          dp[row + j] = rn - i;
+          // An untouched tail costs nothing. Skipping words to reach a
+          // later match costs more per word than a substitution.
+          dp[row + j] = partial ? 0 : rn - i;
         } else {
-          const cost = tokenSubstitutionCost(
+          const cost = substitutionScale * tokenSubstitutionCost(
             reference[rStart + i],
             typed[tStart + j]
           );
           const diagonal = dp[(i + 1) * width + (j + 1)] + cost;
-          const deletion = dp[(i + 1) * width + j] + 1;
-          const insertion = dp[row + j + 1] + 1;
+          const deletion = dp[(i + 1) * width + j] + deleteCost(reference[rStart + i]);
+          const insertion = dp[row + j + 1] + insertCost(typed[tStart + j]);
 
           dp[row + j] = Math.min(diagonal, deletion, insertion);
         }
@@ -408,7 +421,7 @@ function alignTokens(
         // 2. same-kind substitution (cost 1)
         if (
           refToken.kind === typedToken.kind &&
-          diagonal + 1 === here
+          diagonal + substitutionScale === here
         ) {
           ops.push({
             type: 'substitute',
@@ -423,13 +436,13 @@ function alignTokens(
 
       // 3. delete / insert (cost 1) — preferred over a cross-kind
       //    substitution so a word is never charged to punctuation.
-      if (i < rn && dp[(i + 1) * width + j] + 1 === here) {
+      if (i < rn && (partial && j === tn || dp[(i + 1) * width + j] + deleteCost(reference[rStart + i]) === here)) {
         ops.push({ type: 'delete', refIndex: rStart + i });
         i += 1;
         continue;
       }
 
-      if (j < tn && dp[i * width + j + 1] + 1 === here) {
+      if (j < tn && dp[i * width + j + 1] + insertCost(typed[tStart + j]) === here) {
         ops.push({ type: 'insert', typedIndex: tStart + j });
         j += 1;
         continue;
@@ -474,45 +487,10 @@ function emptyStats(): TokenStats {
   return { total: 0, correct: 0, incorrect: 0, missed: 0, extra: 0 };
 }
 
-/**
- * Align normalized strings with Levenshtein distance and backtrace.
- * Exact common prefixes and suffixes are matched first.
- *
- * Returns character ops (for completion/errors) plus the single
- * token alignment (for accuracy + review). Throws RangeError if
- * either string exceeds MAX_ALIGN_CHARS.
- */
-export function align(
-  referenceInput: string,
-  typedInput: string
-): AlignmentResult {
-  const reference = normalizeText(referenceInput);
-  const typed = normalizeText(typedInput);
-
-  if (
-    reference.length > MAX_ALIGN_CHARS ||
-    typed.length > MAX_ALIGN_CHARS
-  ) {
-    throw new RangeError(
-      `align() input exceeds ${MAX_ALIGN_CHARS} characters.`
-    );
-  }
-
+function alignCharacters(reference: string, typed: string): AlignmentOp[] {
   const n = reference.length;
   const m = typed.length;
   const ops: AlignmentOp[] = [];
-
-  // Tokenise up front so the token DP budget is checked before any
-  // character-level allocation happens.
-  const refTokens = tokenizeScored(reference);
-  const typedTokens = tokenizeScored(typed);
-  assertWithinBudget(
-    refTokens.length + 1,
-    typedTokens.length + 1,
-    MAX_TOKEN_CELLS,
-    'token'
-  );
-
   let prefix = 0;
   while (prefix < n && prefix < m && reference[prefix] === typed[prefix]) {
     ops.push({
@@ -650,6 +628,93 @@ export function align(
     });
   }
 
+  return ops;
+}
+
+// Keep coverage and character errors inside the same token progression
+// as accuracy. In particular, extra input cannot cover an omitted token.
+function dictationCharacters(
+  reference: string,
+  typed: string,
+  refTokens: Token[],
+  typedTokens: Token[],
+  tokenOps: TokenAlignmentOp[],
+): AlignmentOp[] {
+  const ops: AlignmentOp[] = [];
+  let refCursor = 0;
+  let typedCursor = 0;
+
+  function append(refEnd: number, typedEnd: number) {
+    const segment = alignCharacters(reference.slice(refCursor, refEnd), typed.slice(typedCursor, typedEnd));
+    for (const op of segment) {
+      if ('refIndex' in op) op.refIndex += refCursor;
+      if ('typedIndex' in op) op.typedIndex += typedCursor;
+      ops.push(op);
+    }
+    refCursor = refEnd;
+    typedCursor = typedEnd;
+  }
+
+  for (const op of tokenOps) {
+    const ref = 'refIndex' in op ? refTokens[op.refIndex] : undefined;
+    const input = 'typedIndex' in op ? typedTokens[op.typedIndex] : undefined;
+    if (ref && input) append(ref.start, input.start);
+    append(ref?.end ?? refCursor, input?.end ?? typedCursor);
+  }
+  append(reference.length, typed.length);
+  return ops;
+}
+
+/**
+ * Align normalized strings with Levenshtein distance and backtrace.
+ * Exact common prefixes and suffixes are matched first.
+ *
+ * Returns character ops (for completion/errors) plus the single
+ * token alignment (for accuracy + review). Throws RangeError if
+ * either string exceeds MAX_ALIGN_CHARS.
+ */
+export function align(
+  referenceInput: string,
+  typedInput: string,
+  version: ScoreVersion = 1,
+): AlignmentResult {
+  const reference = normalizeText(referenceInput);
+  const typed = normalizeText(typedInput);
+
+  if (
+    reference.length > MAX_ALIGN_CHARS ||
+    typed.length > MAX_ALIGN_CHARS
+  ) {
+    throw new RangeError(
+      `align() input exceeds ${MAX_ALIGN_CHARS} characters.`
+    );
+  }
+
+  const n = reference.length;
+  const m = typed.length;
+
+  // Tokenise up front so the token DP budget is checked before any
+  // character-level allocation happens.
+  const refTokens = tokenizeScored(reference);
+  const typedTokens = tokenizeScored(typed);
+  assertWithinBudget(
+    refTokens.length + 1,
+    typedTokens.length + 1,
+    MAX_TOKEN_CELLS,
+    'token'
+  );
+
+  const tokenOps = alignTokens(refTokens, typedTokens, version);
+  const lastPair = tokenOps.findLast(op => op.type === 'equal' || op.type === 'substitute');
+  const lastWord = refTokens.findLastIndex(token => token.kind === 'word');
+  const reached = lastPair && 'refIndex' in lastPair ? lastPair.refIndex : -1;
+  const reachedEnd = reached >= 0 && reached >= lastWord
+    ? n : (refTokens[reached]?.end ?? 0);
+  const characterEnd = version === DICTATION_SCORE_VERSION ? reachedEnd : n;
+  const ops = version === DICTATION_SCORE_VERSION
+    ? dictationCharacters(reference, typed, refTokens, typedTokens, tokenOps)
+    : alignCharacters(reference, typed);
+
   let matches = 0;
   let substitutions = 0;
   let deletions = 0;
@@ -672,7 +737,7 @@ export function align(
   for (let i = ops.length - 1; i >= 0; i -= 1) {
     const op = ops[i];
 
-    if (op.type === 'delete' && hasTypedCharAfter) {
+    if (op.type === 'delete' && (version === 1 ? hasTypedCharAfter : op.refIndex < characterEnd)) {
       typedErrors += 1;
     }
 
@@ -680,9 +745,6 @@ export function align(
       hasTypedCharAfter = true;
     }
   }
-
-  // ── Single token alignment (scoring + review) ──
-  const tokenOps = alignTokens(refTokens, typedTokens);
 
   const words = emptyStats();
   const punctuation = emptyStats();
@@ -709,26 +771,13 @@ export function align(
       internalMisses.add(op.refIndex);
     }
 
-    if (op.type !== 'delete') {
+    if (op.type === 'equal' || op.type === 'substitute' || (version === 1 && op.type === 'insert')) {
       hasTypedTokenAfter = true;
     }
   }
 
-  let lastAttemptedTokenIndex = -1;
-  let lastWordIndex = -1;
-
-  for (let i = 0; i < refTokens.length; i += 1) {
-    if (refTokens[i].kind === 'word') lastWordIndex = i;
-  }
-
-  for (const op of tokenOps) {
-    if (op.type === 'equal' || op.type === 'substitute') {
-      lastAttemptedTokenIndex = Math.max(
-        lastAttemptedTokenIndex,
-        op.refIndex
-      );
-    }
-  }
+  const lastAttemptedTokenIndex = reached;
+  const lastWordIndex = lastWord;
 
   const reachedLastWord =
     typedTokens.length > 0 &&
@@ -771,9 +820,11 @@ export function align(
       refCursor = op.refIndex + 1;
     } else if (op.type === 'delete') {
       const kind = refTokens[op.refIndex].kind;
-      items.missed += 1;
-      if (kind === 'word') words.missed += 1;
-      else punctuation.missed += 1;
+      if (version === 1 || internalMisses.has(op.refIndex)) {
+        items.missed += 1;
+        if (kind === 'word') words.missed += 1;
+        else punctuation.missed += 1;
+      }
       tokenDiff.push({
         index: op.refIndex,
         expected: refTokens[op.refIndex].text,
@@ -800,6 +851,7 @@ export function align(
   const evaluatedItems = typedTokens.length + internalMisses.size;
 
   return {
+    version,
     reference,
     typed,
     ops,

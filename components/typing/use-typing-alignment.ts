@@ -1,20 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { align, type AlignmentResult } from '@/lib/typing/scoring';
+import { align, type AlignmentResult, type ScoreVersion } from '@/lib/typing/scoring';
 
-type Input = { reference: string; typed: string; attemptId: number };
+type Input = { reference: string; typed: string; attemptId: number; version: ScoreVersion };
 type Answer = { alignment?: AlignmentResult; error?: 'budget' | 'worker' };
 
 function compute(input: Input): Answer {
   try {
-    return { alignment: align(input.reference, input.typed) };
+    return { alignment: align(input.reference, input.typed, input.version) };
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
     return { error: 'budget' };
   }
 }
 
-export function useTypingAlignment(reference: string, typed: string, enabled: boolean, finished: boolean, attemptId = 0) {
-  const input = useMemo(() => enabled && reference ? { reference, typed, attemptId } : null, [enabled, reference, typed, attemptId]);
+export function useTypingAlignment(reference: string, typed: string, enabled: boolean, finished: boolean, attemptId = 0, version: ScoreVersion = 1) {
+  const input = useMemo(() => enabled && reference ? { reference, typed, attemptId, version } : null, [enabled, reference, typed, attemptId, version]);
   const offload = Boolean(input && reference.length * typed.length > 300_000);
   const immediate = useMemo(() => input && !offload ? compute(input) : undefined, [input, offload]);
   const [answer, setAnswer] = useState<{ input: Input; answer: Answer }>();
@@ -82,7 +82,7 @@ export function useTypingAlignment(reference: string, typed: string, enabled: bo
   }, [generation, input, offload, unavailable]);
 
   const exact = immediate ?? (answer?.input === input ? answer?.answer : undefined);
-  const previous = !finished && offload && answer?.input.attemptId === attemptId && answer.input.reference === reference &&
+  const previous = !finished && offload && answer?.input.attemptId === attemptId && answer.input.reference === reference && answer.input.version === version &&
     Math.abs(answer.input.typed.length - typed.length) <= 64
     ? answer?.answer.alignment
     : undefined;

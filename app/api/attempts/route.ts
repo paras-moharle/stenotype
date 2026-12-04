@@ -4,7 +4,7 @@ import { rejectStorageGrowth } from '@/lib/db-capacity';
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { attemptSubmissionSchema } from '@/lib/schemas';
-import { align, MAX_PLAUSIBLE_WPM, scoreFromAlignment } from '@/lib/typing/scoring';
+import { align, DICTATION_SCORE_VERSION, MAX_PLAUSIBLE_WPM, scoreFromAlignment } from '@/lib/typing/scoring';
 import { attemptSnapshot } from '@/lib/typing/attempt-snapshot';
 import { requireStudent } from '@/lib/api-guard';
 import { takeSharedQuota } from '@/lib/shared-rate-limit';
@@ -77,7 +77,7 @@ export async function POST(request: Request) {
 
   let score;
   try {
-    score = scoreFromAlignment(align(transcript, typed), elapsedMs);
+    score = scoreFromAlignment(align(transcript, typed, DICTATION_SCORE_VERSION), elapsedMs);
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
     return NextResponse.json({ error: 'This text exceeds the scoring budget.' }, { status: 400 });
@@ -139,7 +139,7 @@ export async function POST(request: Request) {
       practiceExpiresAt: ticketExpiry,
       referenceDigest: digest,
       referenceSnapshot: null,
-      scoreVersion: 1,
+      scoreVersion: DICTATION_SCORE_VERSION,
       typedText: typed,
       elapsedMs,
       rawWpm: score.rawWpm,
@@ -189,6 +189,7 @@ function result(attempt: TypingAttempt, reference: string | null) {
   return NextResponse.json({
     attemptId: attempt.id,
     reference,
+    scoreVersion: attempt.scoreVersion,
     completed: attempt.completed,
     score: {
       accuracy: attempt.accuracy,
