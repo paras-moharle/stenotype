@@ -524,6 +524,15 @@ test('authenticated catalog actions load the exact dictation, leaving the active
     assert.equal(history.attempts.length, 1);
     return history.attempts[0];
   };
+  await cdp.focus("document.querySelector('[data-typing-input]')");
+  await cdp.send('Input.insertText', { text: transcript.slice(0, 3) });
+  const attemptRequests = "performance.getEntriesByType('resource').filter(entry => new URL(entry.name).pathname === '/api/attempts').length";
+  const priorRequests = await cdp.evaluate(attemptRequests);
+  await cdp.click(finish);
+  await cdp.waitFor("document.body.textContent.includes('Type for at least 3 seconds and 10 characters')");
+  assert.equal(await cdp.evaluate("document.querySelector('[data-typing-input]').value"), transcript.slice(0, 3));
+  assert.equal(await cdp.evaluate(attemptRequests), priorRequests, 'early Finish should stay local');
+  await cdp.evaluate("document.querySelector('[data-typing-input]').select()");
   const first = await saveResult(transcript);
   assert.equal(first.accuracy, 100);
   const practiceReady = async () => {
@@ -534,7 +543,10 @@ test('authenticated catalog actions load the exact dictation, leaving the active
   await cdp.waitFor("document.querySelector('button[aria-label=Free]')?.getAttribute('aria-pressed') === 'true'");
   await cdp.click("document.querySelector('button[aria-label=Dictation]')");
   await cdp.waitFor(`document.querySelector('[aria-label="Selected dictation"] h2')?.textContent === ${JSON.stringify(title)} && !!document.querySelector('[data-typing-input]')`);
-  const replacement = await saveResult(transcript.replace('private', 'public'));
+  const replacementText = transcript.replace('this private', 'this  public');
+  const replacement = await saveResult(replacementText);
+  assert.equal(await cdp.evaluate(`(${comparison}).textContent`), replacementText);
+  assert.equal(await cdp.evaluate(`(${comparison}).parentElement.querySelector('details:last-child p').textContent`), transcript);
   assert.equal(replacement.id, first.id);
   assert.ok(replacement.accuracy < first.accuracy);
   await cdp.send('Page.navigate', { url: catalog });
@@ -545,6 +557,26 @@ test('authenticated catalog actions load the exact dictation, leaving the active
   assert.equal(await cdp.evaluate(`performance.getEntriesByName('stenotype:result-ready')[0].detail.trace
     === document.querySelector('[data-result-request]').dataset.resultRequest`), true);
   assert.equal(await cdp.evaluate("document.querySelector('nav a[href=\"/student/results\"]').getAttribute('aria-current')"), 'page');
+  assert.equal(await cdp.evaluate(`(${comparison}).textContent`), replacementText);
+
+  await cdp.send('Page.navigate', { url: origin + '/student/typing?mode=dictation' });
+  await cdp.waitFor("document.querySelector('[aria-label=\"Selected dictation\"] h2')?.textContent === 'Choose a dictation'");
+  await cdp.evaluate("window.pickerStarted = performance.now()");
+  await cdp.click("Array.from(document.querySelectorAll('button')).find(button => button.textContent.trim() === 'Select dictation')");
+  await cdp.waitFor("document.activeElement?.getAttribute('role') === 'combobox'");
+  await cdp.send('Input.insertText', { text: title });
+  const pickerOption = `Array.from(document.querySelectorAll('[role=option]')).find(item => item.textContent.includes(${JSON.stringify(title)}))`;
+  await cdp.waitFor(`!!(${pickerOption})`);
+  assert.equal(await cdp.evaluate(`document.body.textContent.includes(${JSON.stringify(transcript)})`), false);
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await cdp.waitFor(`document.querySelector('[aria-label="Selected dictation"] h2')?.textContent === ${JSON.stringify(title)}`);
+  assert.equal(await cdp.evaluate("new URL(location.href).searchParams.get('dictationId')"), dictation.id);
+  assert.equal(await cdp.evaluate("performance.getEntriesByType('navigation').length"), 1);
+  t.diagnostic(`Dictation selector click-to-typing-ready ${Math.round(await cdp.evaluate("performance.now() - window.pickerStarted"))} ms`);
+  await cdp.click("Array.from(document.querySelectorAll('button')).find(button => button.textContent.trim() === 'Change dictation')");
+  await cdp.waitFor(`(${pickerOption})?.getAttribute('aria-selected') === 'true'`);
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await cdp.waitFor("!document.querySelector('dialog[open]')");
 
   await practiceReady();
   const typed = 'Keep this unsaved transcription.';
@@ -554,6 +586,8 @@ test('authenticated catalog actions load the exact dictation, leaving the active
     method: 'PUT', headers: { ...headers, Cookie: admin }, body: JSON.stringify({ status: 'DRAFT' }),
   });
   assert.equal(revoked.status, 200);
+  // Exercise the server-side revision guard with a valid timing sample.
+  await cdp.waitFor("Number(document.querySelector('[data-typing-clock]')?.textContent.split(':').at(-1)) >= 3");
   await cdp.click("Array.from(document.querySelectorAll('button')).find(button => button.textContent.trim() === 'Finish and evaluate')");
   await cdp.waitFor("document.body.textContent.includes('This dictation revision is unavailable')");
   await cdp.click("Array.from(document.querySelectorAll('summary')).find(item => item.textContent === 'Copy your transcription')");
@@ -1169,6 +1203,29 @@ test('custom practice preserves the applied passage when a draft is cancelled or
   await browser.waitFor("!!document.querySelector('[aria-label=\"Passage coloured by result\"]')");
   assert.equal(await browser.evaluate("document.querySelector('[aria-label=\"Passage coloured by result\"]').textContent"), text);
   await capture('custom-result.png');
+  const secondText = 'Another prepared passage lets students move on without entering the same text again.';
+  await browser.click(`(${button('Add passage')})`);
+  await browser.waitFor("!!document.querySelector('dialog[open] textarea')");
+  await browser.focus("document.querySelector('dialog[open] textarea')");
+  await browser.send('Input.insertText', { text: secondText });
+  await browser.click("Array.from(document.querySelectorAll('dialog[open] button')).find(button => button.textContent.trim() === 'Add passage')");
+  await browser.waitFor(`!!(${button('Next passage')})`);
+  const nextStarted = performance.now();
+  await browser.click(`(${button('Next passage')})`);
+  await browser.waitFor("document.querySelector('button[aria-label=\"Select passage 2\"]')?.getAttribute('aria-pressed') === 'true' && !!document.querySelector('[data-typing-input]')");
+  t.diagnostic(`Next custom passage click-to-typing-ready ${Math.round(performance.now() - nextStarted)} ms`);
+  await browser.focus("document.querySelector('[data-typing-input]')");
+  await browser.send('Input.insertText', { text: 'Keep this partial text' });
+  await browser.evaluate('window.confirm = () => false');
+  await browser.click("document.querySelector('button[aria-label=\"Select passage 1\"]')");
+  assert.equal(await browser.evaluate("document.querySelector('[data-typing-input]').value"), 'Keep this partial text');
+  await browser.click("document.querySelector('button[aria-label=\"Move passage 2 up\"]')");
+  assert.equal(await browser.evaluate("document.querySelector('button[aria-label=\"Select passage 1\"]').getAttribute('aria-pressed')"), 'true');
+  await browser.evaluate('window.confirm = () => true');
+  await browser.click("document.querySelector('button[aria-label=\"Remove passage 1\"]')");
+  await browser.waitFor("document.querySelectorAll('[aria-label=\"Custom passage queue\"] li').length === 1");
+  assert.equal(await browser.evaluate("document.querySelector('.typing-surface .overflow-hidden').textContent"), text);
+
 
   await browser.click(`(${button('Edit passage')})`);
   await browser.click("document.querySelector('dialog input[type=checkbox]')");

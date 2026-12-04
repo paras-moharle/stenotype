@@ -1,3 +1,4 @@
+import { maintainDuringTraffic } from './db-maintenance';
 import { APIError, createAuthEndpoint } from 'better-auth/api';
 import { deleteSessionCookie } from 'better-auth/cookies';
 import { after } from 'next/server';
@@ -122,6 +123,10 @@ export const auth = betterAuth({
               `;
             } catch {
               // Audit logging must never break sign-in.
+            } finally {
+              // One background task at a time, particularly while the
+              // browser opens the workspace on a freshly opened pool.
+              await maintainDuringTraffic();
             }
           });
         },

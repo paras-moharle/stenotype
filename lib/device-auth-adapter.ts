@@ -105,7 +105,7 @@ export const deviceAuthAdapter: ReturnType<typeof prismaAdapter> = options => {
     async findOne<T>(input: Parameters<typeof adapter.findOne>[0]): Promise<T | null> {
       const request = sessionReadContext.getStore();
       const where = input.where[0];
-      // Only the canonical signed-token lookup in a page render needs
+      // Only the canonical signed-token lookup for an authorized student page or API needs
       // the profile. Better Auth still owns cookie, expiry and renewal
       // policy. Its other adapter queries follow the usual path.
       const token = request?.pageProfile && input.model === 'session' && input.join?.user &&

@@ -4,7 +4,7 @@ import { rejectStorageGrowth } from '@/lib/db-capacity';
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { attemptSubmissionSchema } from '@/lib/schemas';
-import { align, MAX_PLAUSIBLE_WPM, scoreFromAlignment } from '@/lib/typing/scoring';
+import { align, DICTATION_SCORE_VERSION, dictationSubmissionProblem, scoreFromAlignment } from '@/lib/typing/scoring';
 import { attemptSnapshot } from '@/lib/typing/attempt-snapshot';
 import { requireStudent } from '@/lib/api-guard';
 import { takeSharedQuota } from '@/lib/shared-rate-limit';
@@ -19,7 +19,6 @@ export async function POST(request: Request) {
 
   const gate = await requireStudent();
   if (!gate.ok) return gate.response;
-  scheduleDatabaseMaintenance();
 
   const limit = checkRateLimit(
     `attempts:${gate.userId}`, ATTEMPT_RATE_LIMIT.limit, ATTEMPT_RATE_LIMIT.windowMs
@@ -45,10 +44,15 @@ export async function POST(request: Request) {
   const { typed, elapsedMs, passageId, submissionKey, practiceTicket } = parsed.data;
   const key = { studentId_submissionKey: { studentId: gate.profileId, submissionKey } };
 
+  const ticket = verifyPracticeTicket(practiceTicket, { profileId: gate.profileId, passageId, submissionKey });
+  if (!ticket || ticket.expiresAt <= Date.now()) return limit.allowed ? unavailablePractice() : throttled();
+
+  const problem = dictationSubmissionProblem(typed, elapsedMs);
+  if (problem) return limit.allowed ? NextResponse.json({ error: problem }, { status: 400 }) : throttled();
+
   const prior = await db.typingAttempt.findUnique({ where: key, include: { reference: true } });
   if (!prior && !limit.allowed) return throttled();
-  const ticket = verifyPracticeTicket(practiceTicket, { profileId: gate.profileId, passageId, submissionKey });
-  if (!ticket || ticket.expiresAt <= Date.now()) return unavailablePractice();
+  scheduleDatabaseMaintenance();
   if (prior) return replay(prior, ticket.digest);
   const capacity = await rejectStorageGrowth();
   if (capacity) return capacity;
@@ -56,10 +60,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Too many attempts. Try again in a few minutes.' }, {
       status: 429, headers: { 'Retry-After': String(ATTEMPT_RATE_LIMIT.windowMs / 1000) },
     });
-  }
-
-  if (!typed.trim()) {
-    return NextResponse.json({ error: 'Nothing was typed. This attempt was not recorded.' }, { status: 400 });
   }
 
   const publication = ticket.publishedAt ? new Date(ticket.publishedAt) : null;
@@ -77,21 +77,11 @@ export async function POST(request: Request) {
 
   let score;
   try {
-    score = scoreFromAlignment(align(transcript, typed), elapsedMs);
+    score = scoreFromAlignment(align(transcript, typed, DICTATION_SCORE_VERSION), elapsedMs);
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
     return NextResponse.json({ error: 'This text exceeds the scoring budget.' }, { status: 400 });
   }
-  if (!score.scored) {
-    return NextResponse.json(
-      { error: 'Type for at least 3 seconds and 10 characters to record an attempt.' },
-      { status: 400 }
-    );
-  }
-  if (score.typed / 5 / (elapsedMs / 60_000) > MAX_PLAUSIBLE_WPM) {
-    return NextResponse.json({ error: 'That speed is not realistically possible.' }, { status: 400 });
-  }
-
   const attempt = await db.$transaction(async (tx) => {
     const student = await lockStudentAccount(tx, gate.userId);
     const eligible = student && !student.banned && await tx.studentProfile.findFirst({
@@ -139,7 +129,7 @@ export async function POST(request: Request) {
       practiceExpiresAt: ticketExpiry,
       referenceDigest: digest,
       referenceSnapshot: null,
-      scoreVersion: 1,
+      scoreVersion: DICTATION_SCORE_VERSION,
       typedText: typed,
       elapsedMs,
       rawWpm: score.rawWpm,
@@ -149,15 +139,12 @@ export async function POST(request: Request) {
       ...attemptSnapshot(score),
       createdAt: new Date(),
     };
-    if (current) {
-      return tx.typingAttempt.update({
-        where: { id: current.id }, data: saved, include: { reference: { select: { transcript: true } } },
-      });
-    }
-    return tx.typingAttempt.create({
-      data: { ...saved, studentId: gate.profileId, dictationId: passageId },
-      include: { reference: { select: { transcript: true } } },
-    });
+    const persisted = current
+      ? await tx.typingAttempt.update({ where: { id: current.id }, data: saved })
+      : await tx.typingAttempt.create({ data: { ...saved, studentId: gate.profileId, dictationId: passageId } });
+    // The exact digest and text were validated before this transaction.
+    // A replay still reads the original persisted immutable reference.
+    return { ...persisted, reference: { transcript } };
   });
   if (attempt === 'session-ended') {
     return NextResponse.json({ error: 'Student access ended before the result could be saved.' }, { status: 403 });
@@ -189,6 +176,7 @@ function result(attempt: TypingAttempt, reference: string | null) {
   return NextResponse.json({
     attemptId: attempt.id,
     reference,
+    scoreVersion: attempt.scoreVersion,
     completed: attempt.completed,
     score: {
       accuracy: attempt.accuracy,
@@ -211,5 +199,5 @@ function result(attempt: TypingAttempt, reference: string | null) {
         total: attempt.punctuationTotal,
       },
     },
-  });
+  }, { headers: { 'Cache-Control': 'private, no-store' } });
 }

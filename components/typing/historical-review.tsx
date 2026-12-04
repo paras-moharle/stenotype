@@ -2,7 +2,8 @@
 
 import { useEffect } from 'react';
 import { Button } from '@/components/ui/button';
-import { ReferenceReview } from './reference-review';
+import { DictationReview } from './dictation-review';
+import { DICTATION_SCORE_VERSION } from '@/lib/typing/scoring';
 import { referenceReview } from '@/lib/typing/reference-review';
 import { useTypingAlignment } from './use-typing-alignment';
 
@@ -13,8 +14,9 @@ export function HistoricalReview({ reference, typed, scoreVersion, trace }: {
   trace?: string;
 }) {
   // Null predates version recording and was scored by the original scorer.
-  const supported = scoreVersion === null || scoreVersion === 1;
-  const { alignment, pending, error, retry } = useTypingAlignment(reference, typed, supported, true);
+  const version = scoreVersion === DICTATION_SCORE_VERSION ? DICTATION_SCORE_VERSION : 1;
+  const supported = scoreVersion === null || scoreVersion === 1 || scoreVersion === DICTATION_SCORE_VERSION;
+  const { alignment, pending, error, retry } = useTypingAlignment(reference, typed, supported, true, 0, version);
   useEffect(() => {
     if (!trace || pending) return;
     performance.clearMarks('stenotype:result-ready');
@@ -23,7 +25,7 @@ export function HistoricalReview({ reference, typed, scoreVersion, trace }: {
   return (
     <section className="space-y-4">
       <h2 className="text-h2 font-semibold">Transcription review</h2>
-      {pending ? <p role="status">Preparing the comparison…</p> : alignment ? <ReferenceReview review={referenceReview(alignment, true)} transcript /> : (
+      {pending ? <p role="status">Preparing the comparison…</p> : alignment ? <DictationReview alignment={alignment} review={referenceReview(alignment, false)} reference={reference} typed={typed} /> : (
         <div className="panel p-5">
           <p role="status">{supported ? 'The comparison is unavailable. Your saved transcription is shown below.' : 'This scoring version cannot be displayed. Your saved transcription is shown below.'}</p>
           <p className="mt-3 whitespace-pre-wrap wrap-break-word font-mono">{typed}</p>

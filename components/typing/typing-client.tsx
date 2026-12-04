@@ -12,6 +12,8 @@ import {
   useCallback,
   useLayoutEffect,
 } from 'react';
+import { CustomQueue, MAX_CUSTOM_PASSAGES, type CustomPassage } from './custom-queue';
+import { DictationPicker } from './dictation-picker';
 import { CompletionPanel } from './completion-panel';
 import { useDictationSubmission } from './use-dictation-submission';
 import { useTypingAlignment } from './use-typing-alignment';
@@ -38,6 +40,8 @@ import { ChoiceMenu } from '@/components/ui/choice-menu';
 import { Button } from '@/components/ui/button';
 import {
   align,
+  DICTATION_SCORE_VERSION,
+  dictationSubmissionProblem,
   buildLiveChars,
   countScoredWords,
   formatClock,
@@ -141,7 +145,8 @@ export default function TypingClient({
   const [category, setCategory] = useState<Category>('mixed');
 
   // Loading practice returns metadata and a signed ticket, never the reference.
-  const dictationId = initialDictationId ?? '';
+  const [dictationId, setDictationId] = useState(initialDictationId ?? '');
+  const [showDictationPicker, setShowDictationPicker] = useState(false);
   const [dictation, setDictation] = useState<(DictationMetadata & { practice: PracticeTicket; envelope?: ScoringEnvelope }) | null>(() => initialDictation
     ? { ...initialDictation.dictation, practice: initialDictation.practice, envelope: initialDictation.envelope }
     : null);
@@ -175,7 +180,13 @@ export default function TypingClient({
   const selectedDictationId = dictation?.id ?? '';
   const video = youtubeWatchUrl(dictation?.youtubeId);
 
-  const [customText, setCustomText] = useState('');
+  const [customPassages, setCustomPassages] = useState<CustomPassage[]>([]);
+  const [customPassageId, setCustomPassageId] = useState<number | null>(null);
+  const nextCustomId = useRef(0);
+  const activeCustomIndex = customPassages.findIndex(item => item.id === customPassageId);
+  const customText = customPassages[activeCustomIndex]?.text ?? '';
+  const nextCustom = customPassages[activeCustomIndex + 1];
+  const [editingCustomId, setEditingCustomId] = useState<number | null>(null);
   const [showCustomDialog, setShowCustomDialog] = useState(false);
   const [customInput, setCustomInput] = useState('');
   const [customBlind, setCustomBlind] = useState(false);
@@ -184,6 +195,7 @@ export default function TypingClient({
 
   const typed = attempt.phase === 'ready' ? '' : attempt.typed;
   const [inputLimitReached, setInputLimitReached] = useState(false);
+  const [submitProblem, setSubmitProblem] = useState<string | null>(null);
   const [compositionDraft, setCompositionDraft] = useState<string | null>(null);
   const composing = useRef(false);
   const compositionCommit = useRef<string | null>(null);
@@ -297,8 +309,14 @@ export default function TypingClient({
   }, [typed, state, mode, reference, finish]);
 
   const manualSubmit = useCallback(() => {
-    if (state === 'running') finish();
-  }, [state, finish]);
+    if (attempt.phase !== 'running') return;
+    const now = performance.now();
+    const problem = attempt.config.mode === 'dictation'
+      ? dictationSubmissionProblem(attempt.typed, Math.max(0, Math.round(now - attempt.startedAt)))
+      : null;
+    setSubmitProblem(problem);
+    if (!problem) dispatch({ type: 'finish', id: attempt.id, now });
+  }, [attempt]);
 
   // Monkeytype-style line movement: keep the active line inside a
   // fixed-height window instead of scrolling the whole page to the caret.
@@ -357,6 +375,7 @@ export default function TypingClient({
       return;
     }
     setInputLimitReached(false);
+    setSubmitProblem(null);
     const value = next.slice(0, typedCharCap(reference.length, MAX_ALIGN_CHARS));
     if (mode === 'dictation' && !dictation) return;
     const settings: AttemptConfig = config ?? (mode === 'dictation' && dictation
@@ -423,6 +442,7 @@ export default function TypingClient({
     compositionCommit.current = null;
     setCompositionDraft(null);
     setInputLimitReached(false);
+    setSubmitProblem(null);
     dispatch({ type: 'reset', id: attempt.id });
   }, [attempt.id]);
 
@@ -484,7 +504,8 @@ export default function TypingClient({
   const elapsedSec = Math.floor(elapsedMs / 1000);
   const needsAlignment = showReference || state === 'complete';
   const { alignment, pending: alignmentPending, error: alignmentError, retry: retryAlignment } =
-    useTypingAlignment(reference, typed, needsAlignment, state === 'complete', attempt.id);
+    useTypingAlignment(reference, typed, needsAlignment, state === 'complete', attempt.id,
+      dictationScore.result?.scoreVersion === DICTATION_SCORE_VERSION ? DICTATION_SCORE_VERSION : 1);
 
   useEffect(() => {
     if (state !== 'complete') return;
@@ -544,14 +565,25 @@ export default function TypingClient({
     const check = inspectCustomText(customInput);
     if (!check.ok) return;
 
-    if (!confirmDiscard()) return;
-    setCustomBlind(draftBlind);
-    if (mode === 'custom') resetAttempt();
-    else switchMode('custom');
-    setCustomText(check.text);
+    const startsPractice = customPassages.length === 0 || editingCustomId === customPassageId && editingCustomId !== null;
+    if (startsPractice && !confirmDiscard()) return;
+    if (editingCustomId === null) {
+      if (customPassages.length >= MAX_CUSTOM_PASSAGES) return;
+      const item = { id: nextCustomId.current++, text: check.text, words: check.words };
+      setCustomPassages(items => [...items, item]);
+      if (startsPractice) setCustomPassageId(item.id);
+    } else {
+      setCustomPassages(items => items.map(item => item.id === editingCustomId
+        ? { ...item, text: check.text, words: check.words } : item));
+    }
+    if (startsPractice) {
+      setCustomBlind(draftBlind);
+      if (mode === 'custom') resetAttempt();
+      else switchMode('custom');
+      restoreTypingFocus();
+    }
     setCustomInput('');
     setShowCustomDialog(false);
-    restoreTypingFocus();
   };
 
   const hasUnfinishedWork = Boolean(compositionDraft !== null && compositionDraft !== typed) ||
@@ -560,11 +592,53 @@ export default function TypingClient({
     window.confirm('Discard this unfinished practice? Your typed work will be lost.'), [hasUnfinishedWork]);
   usePracticeDepartureGuard(hasUnfinishedWork, confirmDiscard);
 
-  const openCustomEditor = () => {
-    setCustomInput(customText);
+  function selectDictation(id: string) {
+    if (id !== dictationId) {
+      if (!confirmDiscard()) return;
+      resetAttempt();
+      clearTicket();
+      setDictationId(id);
+      const url = new URL(window.location.href);
+      url.searchParams.set('mode', 'dictation');
+      url.searchParams.set('dictationId', id);
+      window.history.replaceState(null, '', url);
+    }
+    setShowDictationPicker(false);
+  }
+
+  function openCustomEditor(id: number | null = customPassageId) {
+    setEditingCustomId(id);
+    setCustomInput(customPassages.find(item => item.id === id)?.text ?? '');
     setDraftBlind(customBlind);
     setShowCustomDialog(true);
-  };
+  }
+
+  function selectCustom(id: number) {
+    if (id === customPassageId || !confirmDiscard()) return;
+    resetAttempt();
+    setCustomPassageId(id);
+    restoreTypingFocus();
+  }
+
+  function moveCustom(id: number, step: -1 | 1) {
+    setCustomPassages(items => {
+      const from = items.findIndex(item => item.id === id);
+      const to = from + step;
+      if (from < 0 || to < 0 || to >= items.length) return items;
+      const reordered = [...items];
+      [reordered[from], reordered[to]] = [reordered[to], reordered[from]];
+      return reordered;
+    });
+  }
+
+  function removeCustom(id: number) {
+    if (id === customPassageId) {
+      if (!confirmDiscard()) return;
+      setCustomPassageId((nextCustom ?? customPassages[activeCustomIndex - 1])?.id ?? null);
+      resetAttempt();
+    }
+    setCustomPassages(items => items.filter(item => item.id !== id));
+  }
 
   const isFinished = state === 'complete';
   const isBlind = !showReference;
@@ -667,7 +741,7 @@ export default function TypingClient({
             <div className="min-w-0 flex-1 basis-44">
               <DurationControls value={customDuration} disabled={state !== 'idle'} onChange={setCustomDuration} />
             </div>
-            <Button variant="outline" className="min-h-11" onClick={openCustomEditor}>Edit passage</Button>
+            <Button variant="outline" className="min-h-11" onClick={() => openCustomEditor()}>Edit passage</Button>
           </>}
         </div>
         {mode === 'free' && passageLoading && <p role="status" className="mt-2 text-sm text-muted-foreground">Loading passage…</p>}
@@ -736,6 +810,12 @@ export default function TypingClient({
         </div>}
       </section>
 
+      {mode === 'custom' && customPassages.length > 0 && (
+        <CustomQueue passages={customPassages} selected={customPassageId} blind={customBlind}
+          onSelect={selectCustom} onEdit={openCustomEditor} onAdd={() => openCustomEditor(null)}
+          onMove={moveCustom} onRemove={removeCustom} />
+      )}
+
       {mode === 'dictation' && (
         <section className="panel space-y-2 p-4" aria-label="Selected dictation">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -745,12 +825,16 @@ export default function TypingClient({
             </div>
             <div className="flex flex-wrap gap-2">
               {video && <Button asChild variant="outline"><a href={video} target="_blank" rel="noopener noreferrer" className="gap-2"><Youtube size={16} aria-hidden /> Open on YouTube <span className="sr-only">(new tab)</span></a></Button>}
+              <Button type="button" variant="outline" aria-haspopup="dialog" className="gap-1.5"
+                onClick={() => setShowDictationPicker(true)}>
+                {dictation ? 'Change dictation' : 'Select dictation'} <ChevronDown className="size-4" aria-hidden />
+              </Button>
               <Button asChild variant="outline"><WorkspaceLink href={libraryHref}>Dictation library</WorkspaceLink></Button>
               {isCounted && <Button asChild variant="outline"><WorkspaceLink href={`/student/results/dictation/${encodeURIComponent(selectedDictationId)}`}>Results</WorkspaceLink></Button>}
             </div>
           </div>
           {dictation ? <p className="text-sm text-muted-foreground">Typing starts the elapsed clock.{video && ' YouTube plays independently.'}</p>
-            : !dictationId ? <p className="text-sm text-muted-foreground">Select Practice on a dictation in the library.</p>
+            : !dictationId ? <p className="text-sm text-muted-foreground">Search for a published dictation to start.</p>
               : dictationsState === 'unavailable' ? <p role="status">This dictation is unavailable.</p>
                 : dictationsState === 'error' ? <p role="alert">Could not load the dictation. <button className="text-brand underline" onClick={() => { setDictationsState('loading'); setCatalogRequest(value => value + 1); }}>Try again</button></p>
                   : <p role="status">Loading dictation…</p>}
@@ -790,7 +874,7 @@ export default function TypingClient({
           </p>
           {mode === 'custom' && (
             <Button
-              onClick={openCustomEditor}
+              onClick={() => openCustomEditor()}
               className="mt-4 gap-1.5"
             >
               <ClipboardPaste className="h-4 w-4" />
@@ -959,6 +1043,10 @@ export default function TypingClient({
         </div>
       ) : null}
 
+      {!isFinished && submitProblem && (
+        <p role="status" className="text-sm text-destructive">{submitProblem}</p>
+      )}
+
       {hasReference && isFinished && alignment && (
         <div ref={resultRef}>
           <CompletionPanel
@@ -967,8 +1055,10 @@ export default function TypingClient({
             mode={mode}
             counted={isCounted}
             timed={timed}
+            dictationTexts={mode === 'dictation' ? { typed, reference } : undefined}
             onRetry={restart}
             onNewFree={mode === 'free' ? newFreePassage : undefined}
+            onNextCustom={mode === 'custom' && nextCustom ? () => selectCustom(nextCustom.id) : undefined}
           />
         </div>
       )}
@@ -1007,7 +1097,7 @@ export default function TypingClient({
               )}
               <div className="mt-3 flex flex-wrap gap-2">
                 {alignmentError === 'worker' && <Button size="sm" onClick={retryAlignment}>Retry comparison</Button>}
-                {!isCounted && alignmentError !== 'worker' && !dictationScore.revisionUnavailable && <Button
+                {!isCounted && alignmentError !== 'worker' && dictationScore.retryable && <Button
                   size="sm"
                   className="gap-1.5"
                   onClick={mode === 'dictation' ? dictationScore.retry : restart}
@@ -1029,6 +1119,10 @@ export default function TypingClient({
         </div>
       )}
 
+      {showDictationPicker && (
+        <DictationPicker selectedId={dictationId} onSelect={selectDictation} onClose={() => setShowDictationPicker(false)} />
+      )}
+
       {showCustomDialog && (
         <CustomTextDialog
           customInput={customInput}
@@ -1037,6 +1131,8 @@ export default function TypingClient({
           setCustomBlind={setDraftBlind}
           onClose={() => setShowCustomDialog(false)}
           onApply={applyCustom}
+          applyLabel={customPassages.length === 0 || editingCustomId === customPassageId ? 'Start' : editingCustomId === null ? 'Add passage' : 'Save changes'}
+          showBlindOption={customPassages.length === 0 || editingCustomId === customPassageId}
         />
       )}
 
@@ -1210,6 +1306,8 @@ function CustomTextDialog({
   setCustomBlind,
   onClose,
   onApply,
+  applyLabel,
+  showBlindOption,
 }: {
   customInput: string;
   setCustomInput: (value: string) => void;
@@ -1217,6 +1315,8 @@ function CustomTextDialog({
   setCustomBlind: (value: boolean) => void;
   onClose: () => void;
   onApply: () => void;
+  applyLabel: string;
+  showBlindOption: boolean;
 }) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [clipboardNotice, setClipboardNotice] = useState('');
@@ -1286,7 +1386,7 @@ function CustomTextDialog({
           )}
         </div>
 
-        <label className="mt-4 flex items-center gap-2 text-sm text-foreground">
+        {showBlindOption && <label className="mt-4 flex items-center gap-2 text-sm text-foreground">
           <input
             type="checkbox"
             checked={customBlind}
@@ -1294,7 +1394,7 @@ function CustomTextDialog({
             className="h-4 w-4 rounded border-border bg-background accent-brand"
           />
           Hide reference while typing
-        </label>
+        </label>}
 
         <div className="sticky bottom-0 mt-4 flex flex-wrap justify-end gap-2 border-t border-border bg-surface py-2 sm:mt-6 sm:pt-5">
           <Button variant="ghost" onClick={() => setCustomInput('')} disabled={!customInput}>Clear</Button>
@@ -1302,7 +1402,7 @@ function CustomTextDialog({
             Cancel
           </Button>
           <Button onClick={onApply} disabled={!canStart} className="rounded-full px-4 sm:px-6">
-            Start
+            {applyLabel}
           </Button>
         </div>
       </div>

@@ -1,6 +1,7 @@
 import { headers } from 'next/headers';
 import { readSession } from '@/lib/auth';
 import { db } from '@/lib/db';
+import type { PageProfileRead } from '@/lib/device-cookie';
 
 /**
  * Request guards for the student-facing API.
@@ -15,8 +16,8 @@ export type UserGate =
   | { ok: true; userId: string; sessionId: string }
   | { ok: false; response: Response };
 
-export async function requireUser(): Promise<UserGate> {
-  const session = await readSession(await headers());
+export async function requireUser(profileRead?: PageProfileRead): Promise<UserGate> {
+  const session = await readSession(await headers(), profileRead);
 
   if (!session?.user) {
     return {
@@ -63,12 +64,13 @@ export type StudentGate =
  */
 export async function requireStudent(timing?: { sessionMs: number; profileMs: number }): Promise<StudentGate> {
   const start = performance.now();
-  const gate = await requireUser();
+  const profileRead: PageProfileRead = {};
+  const gate = await requireUser(profileRead);
   const authorized = performance.now();
   if (timing) timing.sessionMs = authorized - start;
   if (!gate.ok) return gate;
 
-  const profile = await findStudentProfile(gate.userId);
+  const profile = profileRead.profile === undefined ? await findStudentProfile(gate.userId) : profileRead.profile;
 
   if (timing) timing.profileMs = performance.now() - authorized;
   if (!profile) return { ok: false, response: studentProfileAccessError(undefined) };

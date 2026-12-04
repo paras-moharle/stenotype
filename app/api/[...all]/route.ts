@@ -71,7 +71,8 @@ async function handlePublicAuth(request: Request) {
           const result = await signInSnapshot.run(admission, () => handler.POST(request));
           const { account: user } = admission;
           const completed = performance.now();
-          scheduleDatabaseMaintenance();
+          // Successful session creation schedules maintenance after its audit.
+          if (!result.ok) scheduleDatabaseMaintenance();
           if (user && (result.status === 401 || result.status === 403 || result.status === 503)) {
             const failure = await result.clone().json().catch(() => null);
             const reason = failure?.code === 'DEVICE_LIMIT_REACHED' || failure?.code === 'DEVICE_STORAGE_UNAVAILABLE' ? failure.code : null;

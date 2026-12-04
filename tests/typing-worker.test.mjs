@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Worker } from 'node:worker_threads';
 import { once } from 'node:events';
-import { align, scoreFromAlignment } from '../lib/typing/scoring.ts';
+import { align, DICTATION_SCORE_VERSION, scoreFromAlignment } from '../lib/typing/scoring.ts';
 
 test('typing worker returns exactly the shared alignment and review data', async (t) => {
   const worker = new Worker(`
@@ -23,6 +23,12 @@ test('typing worker returns exactly the shared alignment and review data', async
   assert.equal(reply.id, 7);
   assert.deepEqual(reply.alignment, expected);
   assert.deepEqual(scoreFromAlignment(reply.alignment, 60_000), scoreFromAlignment(expected, 60_000));
+
+  const partial = 'xlphe betx delta '.repeat(12).trim();
+  worker.postMessage({ id: 9, reference, typed: partial, version: DICTATION_SCORE_VERSION });
+  const [dictation] = await once(worker, 'message');
+  assert.equal(dictation.id, 9);
+  assert.deepEqual(dictation.alignment, align(reference, partial, DICTATION_SCORE_VERSION));
 
   worker.postMessage({ id: 8, reference: 'a '.repeat(2500), typed: 'b '.repeat(2500) });
   assert.deepEqual((await once(worker, 'message'))[0], { id: 8, error: 'budget' });

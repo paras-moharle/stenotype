@@ -1,9 +1,10 @@
+import { DictationReview } from './dictation-review';
 import { ReferenceReview } from './reference-review';
 import { ArrowRight, CheckCircle2, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import type { TypingMode } from '@/lib/typing/mode-rules';
 import { referenceReview } from '@/lib/typing/reference-review';
-import { formatClock, type ScoreResult } from '@/lib/typing/scoring';
+import { DICTATION_SCORE_VERSION, formatClock, type ScoreResult } from '@/lib/typing/scoring';
 
 export function CompletionPanel({
   score,
@@ -13,6 +14,8 @@ export function CompletionPanel({
   timed,
   onRetry,
   onNewFree,
+  onNextCustom,
+  dictationTexts,
 }: {
   score: ScoreResult;
   elapsedSec: number;
@@ -21,8 +24,11 @@ export function CompletionPanel({
   timed: boolean;
   onRetry: () => void;
   onNewFree?: () => void;
+  onNextCustom?: () => void;
+  dictationTexts?: { typed: string; reference: string };
 }) {
-  const review = referenceReview(score.alignment, mode === 'dictation');
+  const review = referenceReview(score.alignment, false);
+  const includesUntouched = score.alignment.version !== DICTATION_SCORE_VERSION;
   const showNotReached = timed || review.remainingItems > 0;
   const rows = [
     { label: 'Words', stats: score.words, remaining: review.remainingWords },
@@ -46,13 +52,13 @@ export function CompletionPanel({
             <RotateCcw className="h-4 w-4" />
             Try again
           </Button>
-          {onNewFree && (
+          {(onNewFree || onNextCustom) && (
             <Button
               variant="outline"
-              onClick={onNewFree}
+              onClick={onNewFree ?? onNextCustom}
               className="gap-1.5"
             >
-              New passage
+              {onNextCustom ? 'Next passage' : 'New passage'}
               <ArrowRight className="h-4 w-4" />
             </Button>
           )}
@@ -95,7 +101,7 @@ export function CompletionPanel({
                 <th scope="row" className="px-1 py-2 text-left font-medium sm:px-3">{label}</th>
                 <td className="px-1 text-right text-typing-correct sm:px-3">{stats.correct}</td>
                 <td className="px-1 text-right text-typing-incorrect sm:px-3">{stats.incorrect}</td>
-                <td className="px-1 text-right text-typing-missed sm:px-3">{stats.missed - remaining}</td>
+                <td className="px-1 text-right text-typing-missed sm:px-3">{stats.missed - (includesUntouched ? remaining : 0)}</td>
                 <td className="px-1 text-right text-typing-incorrect sm:px-3">{stats.extra}</td>
                 {showNotReached && <td className="px-1 text-right text-muted-foreground sm:px-3">{remaining}</td>}
               </tr>
@@ -112,7 +118,9 @@ export function CompletionPanel({
         </p>
       )}
 
-      <ReferenceReview review={review} transcript={mode === 'dictation'} />
+      {mode === 'dictation' && dictationTexts
+        ? <DictationReview {...dictationTexts} alignment={score.alignment} review={review} />
+        : <ReferenceReview review={review} />}
     </div>
   );
 }

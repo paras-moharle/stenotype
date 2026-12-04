@@ -1,6 +1,7 @@
 import { measureAuthGate } from '@/lib/db-timing';
 import { cache } from 'react';
 import { redirect } from 'next/navigation';
+import { workspaceHomeEntryHeader, workspaceHomeFallback } from '@/lib/workspace-entry';
 import { getCurrentUser } from '@/lib/session';
 import { headers } from 'next/headers';
 import { readSession } from '@/lib/auth';
@@ -52,7 +53,7 @@ export async function requireAdmin(request?: Request): Promise<AdminGate> {
 
 export const requireAdminPage = cache(async () => {
   const user = await getCurrentUser();
-  if (!user) redirect('/login');
+  if (!user) redirect((await headers()).has(workspaceHomeEntryHeader) ? workspaceHomeFallback : '/login');
   if (user.role === 'student' && !user.banned) redirect('/student/dashboard');
   if (user.role !== 'admin' || user.banned) redirect('/login?denied=1');
   return user;

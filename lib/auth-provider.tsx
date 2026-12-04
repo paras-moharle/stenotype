@@ -15,6 +15,7 @@ import { usePracticeDeparture } from '@/components/typing/practice-departure';
 import { withBrowserSessionLock } from './browser-session-lock';
 import { signInFailure } from './auth-errors';
 import { sessionChangedMessage, sessionIntentHeader } from './session-intent';
+import { workspacePreferenceCookie } from './workspace-entry';
 import { SESSION_RENEWAL_SECONDS } from './auth-config';
 
 export type AppUser = {
@@ -83,6 +84,18 @@ export function AuthProvider({
   const departure = usePracticeDeparture();
   const checks = useRef<{ cancel: () => void; check: (manual: boolean) => void } | null>(null);
   const ownerId = initialUser?.id;
+  const workspaceRole = initialUser?.role;
+
+  useEffect(() => {
+    if (!workspaceRole) return;
+    const secure = window.location.protocol === 'https:' ? '; Secure' : '';
+    document.cookie = `${workspacePreferenceCookie}=${workspaceRole}; Max-Age=604800; Path=/; SameSite=Lax${secure}`;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('restore') === 'home') {
+      url.searchParams.delete('restore');
+      window.history.replaceState(null, '', url);
+    }
+  }, [workspaceRole]);
   const [checkedSession, setCheckedSession] = useState<{ initial: string | undefined; id: string }>();
   const sessionId = checkedSession && checkedSession.initial === initialSessionId ? checkedSession.id : initialSessionId;
 

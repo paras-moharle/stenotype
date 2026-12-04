@@ -172,6 +172,23 @@ test('sign-out clears the cookie and kills the session', { skip }, async () => {
     }
   }
 
+  // A routing preference is disposable and never establishes authorization.
+  const preference = cookie + '; steno_workspace=student';
+  const restored = await fetch(base, { headers: { cookie: preference }, redirect: 'manual' });
+  assert.equal(restored.status, 307);
+  assert.match(restored.headers.get('cache-control') ?? '', /private, no-store/);
+  const restorePath = restored.headers.get('location');
+  assert.equal(new URL(restorePath, base).pathname, '/student/dashboard');
+  assert.equal((await fetch(new URL(restorePath, base), { headers: { cookie: preference } })).status, 200);
+  const changedRole = await fetch(base, { headers: { cookie: cookie + '; steno_workspace=admin' } });
+  assert.equal(new URL(changedRole.url).pathname, '/student/dashboard');
+  await changedRole.arrayBuffer();
+  const hintOnly = await fetch(base, { headers: { cookie: 'steno_workspace=admin' }, redirect: 'manual' });
+  assert.equal(hintOnly.status, 200);
+  const lostDevice = await fetch(base, { headers: { cookie: preference.replace(/(?:__Host-)?stenotype[.]device=[^;]+;?/g, '') } });
+  assert.equal(new URL(lostDevice.url).pathname, '/');
+  assert.match(await lostDevice.text(), /Sign in/);
+
   // 3. Sign out with the same session intent the browser sends.
   const signOut = await fetch(`${base}/api/auth/sign-out`, {
     method: 'POST',
@@ -196,6 +213,10 @@ test('sign-out clears the cookie and kills the session', { skip }, async () => {
     headers: { cookie },
   });
   assert.equal(after.status, 200, 'get-session failed after sign-out');
+  const revokedHome = await fetch(base, { headers: { cookie: preference } });
+  assert.equal(new URL(revokedHome.url).pathname, '/');
+  assert.match(await revokedHome.text(), /Sign in/);
+
   assert.equal(await after.json(), null, 'session survived sign-out');
 });
 
@@ -320,6 +341,14 @@ test('local admin policy, provisioning and idempotent dictation history', {
   assert.ok(ticket.practiceTicket);
   assert.equal(selected.id, dictation.id);
   assert.equal(Object.hasOwn(selected, 'referenceTranscript'), false);
+  const searchUrl = '/api/dictations?q=CI+dictation';
+  assert.equal((await call(searchUrl)).status, 401);
+  assert.equal((await call(searchUrl, { cookie: admin })).status, 403);
+  const catalogSearch = await call(searchUrl, { cookie: studentCookie });
+  assert.match(catalogSearch.headers.get('cache-control') ?? '', /private, no-store/);
+  const searchResult = await catalogSearch.json();
+  assert.deepEqual(searchResult.items.find(item => item.id === dictation.id), selected);
+  assert.equal(JSON.stringify(searchResult).includes(transcript), false);
   const catalog = await call('/student/dictations?q=CI+dictation', { cookie: studentCookie });
   assert.equal(catalog.status, 200);
   const catalogHtml = await catalog.text();
