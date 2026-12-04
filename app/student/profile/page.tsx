@@ -52,12 +52,12 @@ function Row({
   value: string;
 }) {
   return (
-    <div className="flex items-center gap-3">
-      <Icon className="h-4 w-4 text-muted-foreground" />
-      <div>
-        <dt className="text-xs text-muted-foreground">{label}</dt>
-        <dd className="text-sm font-medium">{value}</dd>
-      </div>
+    <div className="relative min-w-0 pl-7">
+      <dt className="text-xs text-muted-foreground">
+        <Icon aria-hidden="true" className="absolute left-0 top-1/2 h-4 w-4 -translate-y-1/2" />
+        {label}
+      </dt>
+      <dd className="wrap-anywhere text-sm font-medium">{value}</dd>
     </div>
   );
 }
