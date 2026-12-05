@@ -14,7 +14,7 @@ import {
 import { usePracticeDeparture } from '@/components/typing/practice-departure';
 import { withBrowserSessionLock } from './browser-session-lock';
 import { signInFailure } from './auth-errors';
-import { sessionChangedMessage, sessionIntentHeader } from './session-intent';
+import { logoutTraceHeader, sessionIntentHeader } from './session-intent';
 import { workspacePreferenceCookie } from './workspace-entry';
 import { SESSION_RENEWAL_SECONDS } from './auth-config';
 
@@ -25,13 +25,22 @@ export type AppUser = {
   role: 'admin' | 'student';
 };
 
+type LogoutPhase = 'idle' | 'revoking' | 'checking' | 'unknown' | 'active' | 'different' | 'draft' | 'signed-out';
+
+type LogoutIntent = { sessionId: string; ownerId: string };
+
 type AuthContextValue = {
   user: AppUser | null;
   sessionId?: string;
   signIn: (email: string, password: string) => Promise<AppUser>;
   signOut: () => Promise<void>;
   signingOut: boolean;
-  logoutError: string;
+  logoutPhase: LogoutPhase;
+  logoutSlow: boolean;
+  checkLogout: () => void;
+  stopWaitingForLogout: () => void;
+  leaveAfterLogout: () => void;
+  resumeAfterLogout: () => void;
   sessionExpired: boolean;
   recheckSession: () => void;
   sessionCheck: 'idle' | 'pending' | 'valid' | 'unavailable' | 'ended' | 'different';
@@ -75,12 +84,14 @@ export function AuthProvider({
   initialSessionId?: string;
   renewSessionAt?: number;
 }) {
-  const [signingOut, setSigningOut] = useState(false);
-  const [logoutError, setLogoutError] = useState('');
+  const [logoutPhase, setLogoutPhase] = useState<LogoutPhase>('idle');
+  const [logoutSlow, setLogoutSlow] = useState(false);
+  const logoutIntent = useRef<LogoutIntent | null>(null);
+  const logoutRequest = useRef<AbortController | null>(null);
+  const signingOut = logoutPhase === 'revoking' || logoutPhase === 'checking';
   const [guestWorkspaceAvailable, setGuestWorkspaceAvailable] = useState(false);
   const [sessionExpired, setSessionExpired] = useState(false);
   const [sessionCheck, setSessionCheck] = useState<AuthContextValue['sessionCheck']>('idle');
-  const logoutPending = useRef(false);
   const departure = usePracticeDeparture();
   const checks = useRef<{ cancel: () => void; check: (manual: boolean) => void } | null>(null);
   const ownerId = initialUser?.id;
@@ -130,7 +141,7 @@ export function AuthProvider({
     }
 
     async function check(manual: boolean) {
-      if (!ownerId || logoutPending.current ||
+      if (!ownerId || logoutIntent.current ||
         (!manual && (inFlight || ended || document.visibilityState !== 'visible' || Date.now() < eligibleAt))) return;
       if (manual) cancel();
       const controller = new AbortController();
@@ -144,7 +155,7 @@ export function AuthProvider({
         }), signal);
         if (!response.ok && response.status !== 401) throw new Error('Session unavailable');
         const data = response.status === 401 ? null : await response.json();
-        if (controller.signal.aborted || logoutPending.current) return;
+        if (controller.signal.aborted || logoutIntent.current) return;
         if (data === null || data?.user?.banned || (data?.user?.id && data.user.id !== ownerId)) {
           ended = true;
           if (departure?.isGuarded() || manual) {
@@ -247,52 +258,119 @@ export function AuthProvider({
     return signedIn;
   }, []);
 
-  /**
-   * Sign out.
-   *
-   * The cookie is HttpOnly and (over HTTPS) carries the `__Secure-`
-   * prefix, so JavaScript cannot clear it — only the server's
-   * `Set-Cookie` can. That is why this must succeed: a swallowed
-   * failure leaves the session alive and the login page then bounces
-   * the user straight back to their dashboard.
-   */
-  const signOut = useCallback(async () => {
-    if (!sessionId || logoutPending.current || departure?.confirmDeparture() === false) return;
-    setLogoutError('');
-    logoutPending.current = true;
-    setSigningOut(true);
+  useEffect(() => () => {
+    const request = logoutRequest.current;
+    logoutRequest.current = null;
+    request?.abort();
+  }, []);
+
+  const performLogout = useCallback(async (checkOnly: boolean) => {
+    if (logoutRequest.current || logoutPhase === 'draft' || logoutPhase === 'different' || logoutPhase === 'signed-out') return;
+    let intent = logoutIntent.current;
+    if (!intent) {
+      if (checkOnly || !sessionId || !ownerId) return;
+      if (departure?.isGuarded() &&
+          !window.confirm('Sign out and keep your unfinished practice on this page?')) return;
+      intent = { sessionId, ownerId };
+      logoutIntent.current = intent;
+    }
+
     checks.current?.cancel();
-    let signedOut = false;
-    let stale = false;
+    const controller = new AbortController();
+    logoutRequest.current = controller;
+    setLogoutPhase(checkOnly ? 'checking' : 'revoking');
+    setLogoutSlow(false);
+    const slowTimer = window.setTimeout(() => setLogoutSlow(true), 4_000);
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
+    const trace = globalThis.crypto.randomUUID?.();
+    const started = performance.now();
+    let requestStarted: number | undefined;
+
     try {
-      const response = await withBrowserSessionLock(() => fetch('/api/auth/sign-out', {
-        method: 'POST',
-        credentials: 'same-origin',
-        cache: 'no-store',
-        headers: { 'Content-Type': 'application/json', [sessionIntentHeader]: sessionId },
-        body: JSON.stringify({}),
-        signal: AbortSignal.timeout(30_000),
-      }));
-      signedOut = response.ok;
-      stale = response.status === 409;
+      await withBrowserSessionLock(async () => {
+        signal.throwIfAborted();
+        requestStarted = performance.now();
+        const response = checkOnly
+          ? await fetch('/api/auth/get-session?disableRefresh=true', { cache: 'no-store', signal })
+          : await fetch('/api/auth/sign-out', {
+            method: 'POST',
+            credentials: 'same-origin',
+            cache: 'no-store',
+            headers: { [sessionIntentHeader]: intent.sessionId, ...(trace && { [logoutTraceHeader]: trace }) },
+            signal,
+          });
+        signal.throwIfAborted();
+
+        if (!checkOnly && response.status === 409) {
+          setSessionExpired(true);
+          setLogoutPhase('different');
+          return;
+        }
+        if (!response.ok) {
+          setLogoutPhase('unknown');
+          return;
+        }
+        const data = await response.json();
+        signal.throwIfAborted();
+        if (checkOnly && data !== null) {
+          if (typeof data?.session?.id !== 'string' || typeof data?.user?.id !== 'string') {
+            setLogoutPhase('unknown');
+          } else if (data.session.id === intent.sessionId && data.user.id === intent.ownerId) {
+            setLogoutPhase('active');
+          } else {
+            setSessionExpired(true);
+            setLogoutPhase('different');
+          }
+          return;
+        }
+        if (!checkOnly && data?.success !== true) {
+          setLogoutPhase('unknown');
+          return;
+        }
+
+        // Act on the confirmed state while still holding the cookie lock.
+        // A draft remains in memory until the user explicitly leaves.
+        notifySessionChanged('signed-out');
+        setSessionExpired(true);
+        if (departure?.isGuarded()) {
+          setLogoutPhase('draft');
+          return;
+        }
+        setLogoutPhase('signed-out');
+        departure?.releaseDocument();
+        window.location.replace('/login');
+      }, signal);
     } catch {
-      // An interrupted response does not confirm server-side revocation.
+      if (logoutRequest.current === controller) setLogoutPhase('unknown');
+    } finally {
+      clearTimeout(slowTimer);
+      if (logoutRequest.current === controller) {
+        logoutRequest.current = null;
+        setLogoutSlow(false);
+      }
+      performance.clearMeasures('stenotype:logout');
+      performance.measure('stenotype:logout', {
+        start: started,
+        end: performance.now(),
+        detail: { trace, checkOnly, lockWaitMs: requestStarted === undefined ? null : requestStarted - started },
+      });
     }
+  }, [departure, logoutPhase, ownerId, sessionId]);
 
-    if (!signedOut) {
-      // Do NOT pretend the session ended. The cookie is HttpOnly, so a
-      // live session would silently sign the user straight back in and
-      // look like "sign out does nothing".
-      logoutPending.current = false;
-      setSigningOut(false);
-      setLogoutError(stale ? sessionChangedMessage : 'Sign-out could not be confirmed. Check your session before trying again.');
-      return;
-    }
-
+  const signOut = useCallback(() => performLogout(false), [performLogout]);
+  const checkLogout = useCallback(() => void performLogout(true), [performLogout]);
+  const stopWaitingForLogout = useCallback(() => logoutRequest.current?.abort(), []);
+  const leaveAfterLogout = useCallback(() => {
+    if (departure?.confirmDeparture() === false) return;
     departure?.releaseDocument();
-    notifySessionChanged('signed-out');
     window.location.replace('/login');
-  }, [departure, sessionId]);
+  }, [departure]);
+
+  const resumeAfterLogout = useCallback(() => {
+    if (logoutPhase !== 'active') return;
+    logoutIntent.current = null;
+    setLogoutPhase('idle');
+  }, [logoutPhase]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
@@ -301,13 +379,18 @@ export function AuthProvider({
       signIn,
       signOut,
       signingOut,
-      logoutError,
+      logoutPhase,
+      logoutSlow,
+      checkLogout,
+      stopWaitingForLogout,
+      leaveAfterLogout,
+      resumeAfterLogout,
       sessionExpired,
       recheckSession,
       sessionCheck,
       guestWorkspaceAvailable,
     }),
-    [initialUser, sessionId, signIn, signOut, signingOut, logoutError, sessionExpired, recheckSession, sessionCheck, guestWorkspaceAvailable]
+    [initialUser, sessionId, signIn, signOut, signingOut, logoutPhase, logoutSlow, checkLogout, stopWaitingForLogout, leaveAfterLogout, resumeAfterLogout, sessionExpired, recheckSession, sessionCheck, guestWorkspaceAvailable]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

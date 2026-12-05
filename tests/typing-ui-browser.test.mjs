@@ -628,11 +628,58 @@ test('authenticated catalog actions load the exact dictation, leaving the active
   assert.equal(await cdp.evaluate("document.querySelector('[data-typing-input]').value"), typed);
 
   const signOut = "document.querySelector('button[aria-label=\"Sign out\"]')";
+  const clickLogoutAction = label => cdp.click(`Array.from(document.querySelectorAll('button')).find(button => button.textContent.trim() === ${JSON.stringify(label)})`);
   await cdp.evaluate('window.confirm = () => false');
   await cdp.click(signOut);
   assert.equal(await cdp.evaluate("document.querySelector('[data-typing-input]').value"), typed);
-  await cdp.evaluate('window.confirm = () => true');
+  await cdp.evaluate(`window.confirm = () => true;
+    window.realLogoutFetch = window.fetch;
+    window.logoutPosts = 0;
+    window.fetch = (request, options) => {
+      if (request !== '/api/auth/sign-out') return window.realLogoutFetch(request, options);
+      window.logoutPosts++;
+      return Promise.reject(new TypeError('Request never sent'));
+    };
+    void navigator.locks.request('stenotype:session-cookie', () =>
+      new Promise(resolve => { window.releaseIncidentLock = resolve; }));
+    true`);
+  await cdp.waitFor('typeof window.releaseIncidentLock === "function"');
   await cdp.click(signOut);
+  await cdp.waitFor("document.body.textContent.includes('Stop waiting')");
+  assert.equal(await cdp.evaluate('window.logoutPosts'), 0, 'logout is still waiting for the cookie lock');
+  await clickLogoutAction('Stop waiting');
+  await cdp.waitFor("document.body.textContent.includes('Check sign-out status')");
+  await cdp.evaluate('window.releaseIncidentLock()');
+  assert.equal(await cdp.evaluate('window.logoutPosts'), 0, 'stopping a queued operation cancels its pending POST');
+  await clickLogoutAction('Retry sign-out');
+  await cdp.waitFor('window.logoutPosts === 1');
+  await cdp.waitFor("document.body.textContent.includes('Check sign-out status')");
+  await clickLogoutAction('Check sign-out status');
+  await cdp.waitFor("document.body.textContent.includes('This session is still active')");
+  assert.equal(await cdp.evaluate("document.querySelector('[data-typing-input]').value"), typed);
+
+  // Revoke on the real server with a test browser's cookie, but drop the
+  // response entirely so the browser still holds the old cookie.
+  const { cookies: logoutCookies } = await cdp.send('Network.getCookies', { urls: [origin] });
+  const cookie = logoutCookies.map(cookie => `${cookie.name}=${cookie.value}`).join('; ');
+  const intent = await cdp.evaluate(`window.fetch = (request, options) => {
+    if (request !== '/api/auth/sign-out') return window.realLogoutFetch(request, options);
+    window.sessionIntentForTest = options.headers['x-stenotype-session'];
+    window.logoutPosts++;
+    return Promise.reject(new TypeError('Response lost'));
+  }; true`).then(async () => {
+    await clickLogoutAction('Retry sign-out');
+    await cdp.waitFor("document.body.textContent.includes('Check sign-out status') && window.logoutPosts === 2");
+    return cdp.evaluate('window.sessionIntentForTest');
+  });
+  const lostResponse = await fetch(origin + '/api/auth/sign-out', {
+    method: 'POST', headers: { Origin: origin, Cookie: cookie, 'x-stenotype-session': intent },
+  });
+  assert.deepEqual(await lostResponse.json(), { success: true, revoked: true });
+  await clickLogoutAction('Check sign-out status');
+  await cdp.waitFor("document.body.textContent.includes('You are signed out. Your unfinished practice')");
+  assert.equal(await cdp.evaluate("document.querySelector('textarea[aria-label=\"Your unsaved transcription\"]').value"), typed);
+  await clickLogoutAction('Continue to sign in');
   await cdp.waitFor("location.pathname === '/login' && !!document.querySelector('#email')");
 
   // Use a separate tab to exercise administrator deletion.
