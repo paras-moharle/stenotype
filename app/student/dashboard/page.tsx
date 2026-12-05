@@ -1,3 +1,6 @@
+import { headers } from 'next/headers';
+import { measureWorkspaceRead } from '@/lib/db-timing';
+import { workspaceTraceEnabled } from '@/lib/workspace-entry';
 import { StudentGreeting } from '@/components/student/student-greeting';
 import { loadStudentDashboard } from '@/lib/student-dashboard';
 import { requireStudentPage } from '@/lib/student-session';
@@ -9,7 +12,9 @@ export const dynamic = 'force-dynamic';
 
 export default async function StudentDashboardPage() {
   const { profile } = await requireStudentPage();
-  const { recentAttempts, availableDictations } = await loadStudentDashboard(profile.id);
+  const { recentAttempts, availableDictations } = workspaceTraceEnabled
+    ? await measureWorkspaceRead('student-dashboard-data', await headers(), () => loadStudentDashboard(profile.id))
+    : await loadStudentDashboard(profile.id);
 
   return (
     <div className="space-y-10">

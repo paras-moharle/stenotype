@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { workspaceHomeEntryHeader, workspacePreferenceCookie } from './lib/workspace-entry';
+import { workspaceHomeEntryHeader, workspacePreferenceCookie, workspaceTraceEnabled, workspaceTraceHeader, workspaceTraceRevision } from './lib/workspace-entry';
 
 /**
  * First gate for protected areas (Next.js 16 "proxy" file).
@@ -24,18 +24,29 @@ export function proxy(request: NextRequest) {
   );
 
   const path = request.nextUrl.pathname;
+  const trace = workspaceTraceEnabled && hasSession && (path === '/' || path === '/admin' || path === '/student/dashboard')
+    ? crypto.randomUUID() : undefined;
+  const responseHeaders = new Headers();
+  if (trace) {
+    responseHeaders.set(workspaceTraceHeader, trace);
+    console.info('Workspace proxy entered', { trace, path, revision: workspaceTraceRevision });
+  }
   if (path === '/' || path === '/about' || path === '/typing') {
     if (!hasSession) return NextResponse.next();
+    responseHeaders.set('Cache-Control', 'private, no-store');
     const role = request.cookies.get(workspacePreferenceCookie)?.value;
     if (path === '/' && request.nextUrl.searchParams.get('restore') !== 'checked' &&
       (role === 'student' || role === 'admin')) {
       const destination = new URL(role === 'admin' ? '/admin' : '/student/dashboard', request.url);
       destination.searchParams.set('restore', 'home');
-      return NextResponse.redirect(destination, { headers: { 'Cache-Control': 'private, no-store' } });
+      return NextResponse.redirect(destination, { headers: responseHeaders });
     }
     const destination = request.nextUrl.clone();
     destination.pathname = '/session-entry/' + (path.slice(1) || 'home');
-    return NextResponse.rewrite(destination, { headers: { 'Cache-Control': 'private, no-store' } });
+    if (!trace) return NextResponse.rewrite(destination, { headers: responseHeaders });
+    const headers = new Headers(request.headers);
+    headers.set(workspaceTraceHeader, trace);
+    return NextResponse.rewrite(destination, { headers: responseHeaders, request: { headers } });
   }
 
   if (!hasSession) {
@@ -44,11 +55,12 @@ export function proxy(request: NextRequest) {
 
   const isRestoringHome = (path === '/admin' || path === '/student/dashboard') &&
     request.nextUrl.searchParams.get('restore') === 'home';
-  if (!isRestoringHome && !request.headers.has(workspaceHomeEntryHeader)) return NextResponse.next();
+  if (!trace && !isRestoringHome && !request.headers.has(workspaceHomeEntryHeader)) return NextResponse.next();
   const headers = new Headers(request.headers);
   headers.delete(workspaceHomeEntryHeader);
   if (isRestoringHome) headers.set(workspaceHomeEntryHeader, '1');
-  return NextResponse.next({ request: { headers } });
+  if (trace) headers.set(workspaceTraceHeader, trace);
+  return NextResponse.next({ headers: responseHeaders, request: { headers } });
 }
 
 export const config = {

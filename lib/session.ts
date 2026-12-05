@@ -1,6 +1,7 @@
 import { cache } from 'react';
 import { headers } from 'next/headers';
 import { readSession } from './auth';
+import { measureWorkspaceRead } from './db-timing';
 import type { PageProfileRead } from './device-cookie';
 
 /**
@@ -16,7 +17,8 @@ import type { PageProfileRead } from './device-cookie';
  */
 export const getSession = cache(async () => {
   const pageProfile: PageProfileRead = {};
-  const session = await readSession(await headers(), pageProfile);
+  const requestHeaders = await headers();
+  const session = await measureWorkspaceRead('session', requestHeaders, () => readSession(requestHeaders, pageProfile));
   return { session, profile: pageProfile.profile };
 });
 

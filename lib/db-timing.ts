@@ -1,5 +1,6 @@
 import { AsyncLocalStorage, AsyncResource } from 'node:async_hooks';
 import { Pool, type PoolClient } from 'pg';
+import { workspaceTraceEnabled, workspaceTraceHeader, workspaceTraceRevision } from './workspace-entry';
 
 type Timing = { acquisitions: number; connectionMs: number; newConnections: number; queryCount: number; roundTripMs: number; authGateMs: number };
 type AcquireCallback = (error: Error | undefined, client: PoolClient | undefined, done: (error?: Error) => void) => void;
@@ -11,6 +12,19 @@ const scope = runtime.stenoPoolTiming ??= new AsyncLocalStorage<Timing>();
 export function measureDbAcquisition<T>(run: (timing: Timing) => Promise<T>) {
   const timing = { acquisitions: 0, connectionMs: 0, newConnections: 0, queryCount: 0, roundTripMs: 0, authGateMs: 0 };
   return scope.run(timing, () => run(timing));
+}
+
+export function measureWorkspaceRead<T>(phase: string, headers: Pick<Headers, 'get'>, read: () => Promise<T>) {
+  const trace = workspaceTraceEnabled && headers.get(workspaceTraceHeader)?.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i)?.[0];
+  if (!trace) return read();
+  return measureDbAcquisition(async timing => {
+    const started = performance.now();
+    try {
+      return await read();
+    } finally {
+      console.info('Workspace read finished', { trace, phase, revision: workspaceTraceRevision, duration: performance.now() - started, ...timing });
+    }
+  });
 }
 
 export async function measureAuthGate<T>(read: () => Promise<T>): Promise<T> {
