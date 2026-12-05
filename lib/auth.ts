@@ -72,10 +72,11 @@ export const auth = betterAuth({
           method: 'POST', requireHeaders: true,
         }, async (ctx) => {
           const token = await ctx.getSignedCookie(ctx.context.authCookies.sessionToken.name, ctx.context.secret);
+          let revoked = false;
           if (token) {
             const device = readDeviceCookie(ctx.headers);
             const expected = ctx.headers.get(sessionIntentHeader);
-            const [outcome] = await db.$queryRaw<{ mismatch: boolean }[]>`
+            const [outcome] = await db.$queryRaw<{ mismatch: boolean; revoked: boolean }[]>`
               WITH current_session AS MATERIALIZED (
                 SELECT s.id
                 FROM "session" s JOIN "user" u ON u.id = s."userId"
@@ -88,13 +89,16 @@ export const auth = betterAuth({
                 WHERE "token" = ${token} AND id IN (
                   SELECT id FROM current_session WHERE ${expected}::text IS NULL OR id = ${expected}
                 )
+                RETURNING 1
               )
-              SELECT EXISTS (SELECT FROM current_session WHERE id <> ${expected}) AS mismatch
+              SELECT EXISTS (SELECT FROM current_session WHERE id <> ${expected}) AS mismatch,
+                     EXISTS (SELECT FROM revoked) AS revoked
             `;
             if (outcome?.mismatch) throw new APIError('CONFLICT', { message: sessionChangedMessage });
+            revoked = outcome?.revoked ?? false;
           }
           deleteSessionCookie(ctx);
-          return ctx.json({ success: true });
+          return ctx.json({ success: true, revoked });
         }),
       },
     },

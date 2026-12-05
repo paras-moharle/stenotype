@@ -1,3 +1,6 @@
+import { headers } from 'next/headers';
+import { measureWorkspaceRead } from '@/lib/db-timing';
+import { workspaceTraceEnabled } from '@/lib/workspace-entry';
 import { getStorageCapacity } from '@/lib/db-capacity';
 import { requireAdminPage } from '@/lib/admin/require-admin';
 import { AdminHeader } from '@/components/admin/admin-header';
@@ -10,9 +13,8 @@ import { Activity } from 'lucide-react';
 
 export const dynamic = 'force-dynamic';
 
-export default async function AdminDashboardPage() {
-  await requireAdminPage();
-  const [overview] = await db.$queryRaw<{
+function loadAdminOverview() {
+  return db.$queryRaw<{
     students: number; active: number; published: number; results: number;
     recent: { id: string; createdAt: string; wpm: number; accuracy: number; title: string | null; name: string }[];
   }[]>`
@@ -36,6 +38,13 @@ export default async function AdminDashboardPage() {
            ), '[]'::jsonb) AS recent
     FROM "StudentProfile" p JOIN "user" u ON u.id = p."userId"
   `;
+}
+
+export default async function AdminDashboardPage() {
+  await requireAdminPage();
+  const [overview] = workspaceTraceEnabled
+    ? await measureWorkspaceRead('admin-dashboard-data', await headers(), loadAdminOverview)
+    : await loadAdminOverview();
 
   return (
     <div className="space-y-6">

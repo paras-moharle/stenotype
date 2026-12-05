@@ -26,8 +26,18 @@ const navigation = {
 export function WorkspaceShell({ children, role, pathname, contentClass }: {
   children: React.ReactNode; role: 'student' | 'admin'; pathname: string; contentClass: string;
 }) {
-  const { user, signOut, signingOut, logoutError, sessionExpired, recheckSession, sessionCheck } = useAuth();
+  const { user, signOut, signingOut, logoutPhase, logoutSlow, checkLogout, stopWaitingForLogout, leaveAfterLogout, resumeAfterLogout, sessionExpired, recheckSession, sessionCheck } = useAuth();
   const links = navigation[role];
+  const logoutMessage = {
+    idle: null,
+    revoking: logoutSlow ? 'Sign-out is taking longer than expected.' : null,
+    checking: logoutSlow ? 'The session check is taking longer than expected.' : null,
+    unknown: 'Sign-out could not be confirmed. Check its status or retry when the connection is available.',
+    active: 'This session is still active. You can retry signing out.',
+    different: 'This tab has an older session. Open your current workspace before trying again.',
+    'signed-out': 'You are signed out.',
+    draft: 'You are signed out. Your unfinished practice is still here so you can copy it before leaving.',
+  }[logoutPhase];
   const sessionMessage = {
     idle: 'Your session changed. Copy your draft or sign in with the same account in another tab.',
     pending: 'Checking your session…',
@@ -69,12 +79,25 @@ export function WorkspaceShell({ children, role, pathname, contentClass }: {
           ))}
         </nav>
         <main id="main-content" tabIndex={-1} className={contentClass}>
-          {logoutError && (
-            <div role="alert" className="mb-4 rounded-2xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-              {logoutError}
+          {logoutMessage && (
+            <div role="status" className="mb-4 rounded-2xl border border-border bg-surface p-4 text-sm">
+              <p>{logoutMessage}</p>
+              <div className="mt-2 flex flex-wrap gap-4">
+                {signingOut && <button type="button" className="underline" onClick={stopWaitingForLogout}>Stop waiting</button>}
+                {logoutPhase === 'unknown' && <button type="button" className="underline" onClick={checkLogout}>Check sign-out status</button>}
+                {(logoutPhase === 'unknown' || logoutPhase === 'active') && (
+                  <button type="button" className="underline" onClick={signOut}>Retry sign-out</button>
+                )}
+                {logoutPhase === 'active' && <button type="button" className="underline" onClick={resumeAfterLogout}>Keep working</button>}
+                {(logoutPhase === 'different' || logoutPhase === 'draft' || logoutPhase === 'signed-out') && (
+                  <button type="button" className="underline" onClick={leaveAfterLogout}>
+                    {logoutPhase === 'different' ? 'Open current workspace' : 'Continue to sign in'}
+                  </button>
+                )}
+              </div>
             </div>
           )}
-          {sessionExpired && (
+          {sessionExpired && logoutPhase !== 'draft' && logoutPhase !== 'different' && logoutPhase !== 'signed-out' && (
             <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-foreground">
               <span role="status">{sessionMessage}</span>
               <div className="flex flex-wrap gap-3">

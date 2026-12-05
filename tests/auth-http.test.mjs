@@ -190,11 +190,12 @@ test('sign-out clears the cookie and kills the session', { skip }, async () => {
   assert.match(await lostDevice.text(), /Sign in/);
 
   // 3. Sign out with the same session intent the browser sends.
-  const signOut = await fetch(`${base}/api/auth/sign-out`, {
+  const trace = crypto.randomUUID();
+  const logout = () => fetch(`${base}/api/auth/sign-out`, {
     method: 'POST',
-    headers: { ...jsonHeaders, cookie, 'x-stenotype-session': authenticated.session.id },
-    body: '{}',
+    headers: { cookie, Origin: base, 'x-stenotype-session': authenticated.session.id, 'x-stenotype-logout-trace': trace },
   });
+  const signOut = await logout();
   assert.equal(
     signOut.status,
     200,
@@ -207,9 +208,15 @@ test('sign-out clears the cookie and kills the session', { skip }, async () => {
     'sign-out must send a Set-Cookie that clears the session token'
   );
 
-  // 4. The session is dead — this is what "logout is broken" means.
+  assert.equal(signOut.headers.get('x-request-id'), trace);
+  assert.deepEqual(await signOut.json(), { success: true, revoked: true });
+  const retried = await logout();
+  assert.equal(retried.status, 200);
+  assert.deepEqual(await retried.json(), { success: true, revoked: false });
+
+  // 4. Confirm with the original cookie even when the client lost Set-Cookie.
   assert.equal(deviceCookie(signOut.headers), undefined, 'sign-out keeps the registered browser cookie');
-  const after = await fetch(`${base}/api/auth/get-session`, {
+  const after = await fetch(`${base}/api/auth/get-session?disableRefresh=true`, {
     headers: { cookie },
   });
   assert.equal(after.status, 200, 'get-session failed after sign-out');
