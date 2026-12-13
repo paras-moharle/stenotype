@@ -505,7 +505,10 @@ export default function TypingClient({
   const needsAlignment = showReference || state === 'complete';
   const { alignment, pending: alignmentPending, error: alignmentError, retry: retryAlignment } =
     useTypingAlignment(reference, typed, needsAlignment, state === 'complete', attempt.id,
-      dictationScore.result?.scoreVersion === DICTATION_SCORE_VERSION ? DICTATION_SCORE_VERSION : 1);
+      dictationScore.result
+        ? dictationScore.result.scoreVersion === 2 ? 2
+          : dictationScore.result.scoreVersion === DICTATION_SCORE_VERSION ? DICTATION_SCORE_VERSION : 1
+        : DICTATION_SCORE_VERSION);
 
   useEffect(() => {
     if (state !== 'complete') return;

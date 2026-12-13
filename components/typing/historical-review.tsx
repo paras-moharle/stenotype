@@ -14,8 +14,8 @@ export function HistoricalReview({ reference, typed, scoreVersion, trace }: {
   trace?: string;
 }) {
   // Null predates version recording and was scored by the original scorer.
-  const version = scoreVersion === DICTATION_SCORE_VERSION ? DICTATION_SCORE_VERSION : 1;
-  const supported = scoreVersion === null || scoreVersion === 1 || scoreVersion === DICTATION_SCORE_VERSION;
+  const version = scoreVersion === 2 || scoreVersion === DICTATION_SCORE_VERSION ? scoreVersion : 1;
+  const supported = scoreVersion === null || scoreVersion === 1 || scoreVersion === 2 || scoreVersion === DICTATION_SCORE_VERSION;
   const { alignment, pending, error, retry } = useTypingAlignment(reference, typed, supported, true, 0, version);
   useEffect(() => {
     if (!trace || pending) return;
