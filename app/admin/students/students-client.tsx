@@ -490,8 +490,8 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
               </Button>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button asChild variant="outline"><Link href={`/admin/results?student=${encodeURIComponent(editing.id)}`}>View results</Link></Button>
-              <Button asChild variant="outline"><Link href={`/admin/login-history?student=${encodeURIComponent(editing.user.id)}`}>Login history</Link></Button>
+              <Button asChild variant="outline"><Link prefetch={false} href={`/admin/results?student=${encodeURIComponent(editing.id)}`}>View results</Link></Button>
+              <Button asChild variant="outline"><Link prefetch={false} href={`/admin/login-history?student=${encodeURIComponent(editing.user.id)}`}>Login history</Link></Button>
               <Button type="button" disabled={blocked || Boolean(unsaved)} variant="destructive" onClick={() => {
                 setConfirmName(''); setError(null); setNewCredential(''); setPurge(original ?? editing);
               }}>Delete account and results</Button>
