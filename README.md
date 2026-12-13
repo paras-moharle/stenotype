@@ -1,29 +1,24 @@
 # StenoType
 
-StenoType is a typing and stenography practice workspace for students and the administrators who prepare their exercises. It supports short daily drills, practice with your own passages, and blind transcription from YouTube recordings. It is a practice platform without formal examination features.
+[Open StenoType](https://stenotype.vercel.app) · [Run locally](#development) · [Test guide](docs/ci.md) · [Reliability notes](docs/production-reliability-incident.md)
 
-## What you can do
+StenoType is a typing and stenography practice site. Start a free drill without an account, or sign in as a student to practise custom passages and transcribe recorded dictations.
 
-- **Free typing.** Practice with curated general, professional and legal passages. Choose a timed run, the first 30 words, or an untimed full passage.
-- **Custom typing.** Signed-in users can apply their own text and keep it visible or practice in Blind mode. Free and Custom attempts stay in the active browser session and are never saved as historical results.
-- **Dictation.** Students can browse published exercises, open YouTube externally, read the transcript for study, open past results, or start the exact exercise in Blind mode. The typing workspace hides the reference until evaluation. YouTube controls playback independently.
-- **Results.** Evaluated dictation attempts can be saved and reviewed against their historical reference. Attempted accuracy measures the items evaluated. Completion measures passage coverage.
-- **Administration.** Administrators manage students, account status, sessions, dictation transcripts and publication. Login auditing is best-effort and may be suspended by capacity protection.
-- **Responsive workspace.** The public site and workspaces support light and dark themes and adapt to phones, tiled windows and desktops.
+| Mode | Practice | Result |
+| --- | --- | --- |
+| Free | Choose a curated passage, a timed run or a 30-word drill. | Review the attempt in the current workspace. |
+| Custom | Prepare up to five passages and optionally hide the reference. | Text stays in browser memory. Save a copy before leaving. |
+| Dictation | Study a transcript separately or open the recording on YouTube and type blind. | Review your text against the original. A new saved result replaces the previous one for that exercise. |
 
-## Architecture
+## How results and accounts work
 
-Next.js App Router and React provide the public site and role-specific workspaces. TypeScript and Tailwind CSS support the application and shared UI. Better Auth handles sign-in and database-backed sessions. Prisma connects to PostgreSQL on Neon. Passage selection happens locally after the necessary content is loaded, and a worker handles browser alignment. Dictation evaluation and persistence are server-authoritative.
+The browser worker aligns text during practice. The server evaluates dictations against the reference tied to the practice ticket. Current scoring uses V3. Historical V1 and V2 results retain their scoring versions. Compare attempted accuracy with completion when reviewing a short attempt.
 
-| Path | Responsibility |
-| --- | --- |
-| `app/` | Public, student and admin routes and API handlers |
-| `components/` | Workspace, typing, results and shared UI |
-| `lib/` | Authorization, database services, passage content and scoring |
-| `prisma/` | Schema, migration history and disposable seed commands |
-| `scripts/`, `tests/`, `docs/` | Operational tooling, regressions and runbooks |
+Administrators manage students, registered browsers, sessions, exercises and saved results. Each account has one active session. Students start with a limit of two registered browsers, adjustable by an administrator. See [device policy](docs/student-devices.md) and [practice content](docs/practice-content.md).
 
-Public pages can be prerendered while the client still checks session status. Authorization is enforced on protected server routes and APIs.
+## Code map
+
+Next.js App Router pages and APIs live in `app/`. Shared React and Tailwind UI lives in `components/`. See `lib/` for Better Auth session checks, scoring and data access, and `prisma/` for the PostgreSQL schema and migration history.
 
 ## Development
 
@@ -56,8 +51,8 @@ Installation generates the Prisma client and requires a datasource URL in the en
 
 ## Verification and release
 
-Required CI runs static checks, isolated PostgreSQL integration, four Chromium smoke journeys and security checks. A separate weekly or manual workflow runs the detailed browser suite with CPU and network throttling. See the [CI guide](docs/ci.md) and [verification guide](docs/engineering-verification.md).
+Follow the [CI guide](docs/ci.md) for isolated PostgreSQL fixtures and the Chromium smoke and extended suites. Local offline checks omit environment-gated tests. Use synthetic accounts and a disposable database for integration tests. Keep credentials, network captures and database exports outside Git.
 
-Production requires a managed HTTPS origin, an independent authentication secret, and a database with the complete migration history. Verify branch and database isolation for previews before pushing. Follow the [production runbook](docs/production-database-release.md) for the coordinated database and application cutover. The [promotion assessment](docs/database-promotion-assessment.md) documents a conditional alternative to migrating the original branch.
+Before promotion, verify Preview isolation and review the [release runbook](docs/production-database-release.md), [database rollout](DATABASE_ROLLOUT.md), [promotion options](docs/database-promotion-assessment.md) and [capacity limits](docs/neon-free-capacity.md). Use a separate authentication secret for each environment.
 
-Provider plans, storage and compute are finite. Review [capacity assumptions](docs/neon-free-capacity.md), [practice content and timing](docs/practice-content.md), and [result semantics](docs/result-review-verification.md) for operational detail.
+See the [engineering verification guide](docs/engineering-verification.md) for test procedures and the [stabilization archive](docs/archive/stabilization/) for historical evidence.

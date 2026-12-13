@@ -77,6 +77,6 @@ Final local verification passed TypeScript, ESLint, production builds, Prisma va
 
 ## Phase 4
 
-- [x] Implement persistent browser registration, configurable student limits, atomic session binding, administrator removal and reset, and device events in Login History. See [registered student browsers](docs/student-devices.md).
+- [x] Implement persistent browser registration, configurable student limits, atomic session binding, administrator removal and reset, and device events in Login History. See [registered student browsers](../../student-devices.md).
 - [x] Verify Phase 4 on disposable PostgreSQL 17. TypeScript, ESLint, production builds, migration and drift checks, 205 offline tests, 3 PostgreSQL tests, 3 authenticated HTTP tests, 4 Chromium smoke tests, 11 throttled Chromium tests, and the capacity suite passed. Restricted storage blocked new registration while a recognized browser could sign in. HTTPS cookie attributes passed a focused check.
 - [ ] Rehearse migration and deployment in an approved hosted Preview. Retire old writers before release.

@@ -5,7 +5,7 @@ Baseline `5f5d620`. Prior evidence is in [implementation notes](IMPLEMENTATION_T
 
 | ID | Finding or verification gate | Status | Commit or evidence |
 | --- | --- | --- | --- |
-| DB-01 | Missing device migrations on the development clone | Fixed and verified | [Eleven matching migrations and guarded dev startup](DATABASE_ROLLOUT.md) |
+| DB-01 | Missing device migrations on the development clone | Fixed and verified | [Eleven matching migrations and guarded dev startup](../../../DATABASE_ROLLOUT.md) |
 | AUTH-01 | Classroom sign-in hit a three-request Better Auth IP rule | Fixed and verified | `e9eeb4b` |
 | AUTH-02 | Initial same-profile requests could create two registrations | Fixed and verified | `e9eeb4b` |
 | AUTH-03 | An administrator mutation could commit after session revocation | Fixed and verified | `e9eeb4b` |
@@ -27,7 +27,7 @@ Baseline `5f5d620`. Prior evidence is in [implementation notes](IMPLEMENTATION_T
 | UI-01 | Practice access, result terminology and device paging feedback | Fixed and verified | `e9eeb4b` |
 | UI-02 | Browser and physical-device coverage | Requires hosted testing | Chromium, Firefox and WebKit passed focused desktop-engine checks. Real devices remain. |
 | TEST-01 | Local build, mandatory suites and representative loads | Fixed and verified | [Regression matrix](REGRESSION_TEST_REPORT.md) |
-| RELEASE-01 | Production-equivalent grant, Preview and rollback rehearsal | Requires hosted testing | [Rollout gates](DATABASE_ROLLOUT.md) |
+| RELEASE-01 | Production-equivalent grant, Preview and rollback rehearsal | Requires hosted testing | [Rollout gates](../../../DATABASE_ROLLOUT.md) |
 
 See [implementation report](IMPLEMENTATION_REPORT.md) for corrections, reproduction steps and release verdict.
 

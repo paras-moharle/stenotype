@@ -385,7 +385,7 @@ changes from behavior verified against an actual database or browser.
 
 This section supersedes earlier statuses where they differ. The exact
 fish commands, expected results and return packet are in
-[the engineering verification runbook](docs/engineering-verification.md).
+[the engineering verification runbook](../../engineering-verification.md).
 
 | Item | Latest status | Evidence and gate |
 | --- | --- | --- |
@@ -438,8 +438,8 @@ painting. The browser trace remains a separate gate.
   disabled by default. Genuine results, archive transcripts, accounts
   and official materials have no purge process. Compact lifetime
   rollups must be designed and verified before any future detail purge.
-- **Verification runbooks.** See [existing clone procedure](docs/engineering-verification.md)
-  and [Neon Free projections](docs/neon-free-capacity.md).
+- **Verification runbooks.** See [existing clone procedure](../../engineering-verification.md)
+  and [Neon Free projections](../../neon-free-capacity.md).
 
 ## Database release review — verified on populated clone
 
@@ -470,9 +470,9 @@ painting. The browser trace remains a separate gate.
 - **Retention TODO:** keep `DB_LOGIN_RETENTION_DAYS=0`. No purge of
   genuine history or accounts. Any change requires approval.
 
-See [production database release](docs/production-database-release.md)
+See [production database release](../../production-database-release.md)
 for fish commands, recovery gates and stopping conditions.
 
 ## Pre-release candidate
 
-See [pre-release verification](docs/pre-release-verification.md) for the current evidence, remaining deployment gates and staging checklist.
+See [pre-release verification](../../pre-release-verification.md) for the current evidence, remaining deployment gates and staging checklist.
