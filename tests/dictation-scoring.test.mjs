@@ -3,8 +3,9 @@ import test from 'node:test';
 import { align, DICTATION_SCORE_VERSION, scoreFromAlignment, splitMissedNotReached } from '../lib/typing/scoring.ts';
 import { attemptSnapshot } from '../lib/typing/attempt-snapshot.ts';
 
+// Keep the historical V2 expectations frozen.
 const evaluate = (reference, typed, elapsed = 12_000) => {
-  const alignment = align(reference, typed, DICTATION_SCORE_VERSION);
+  const alignment = align(reference, typed, 2);
   return { alignment, score: scoreFromAlignment(alignment, elapsed), changes: splitMissedNotReached(alignment) };
 };
 const matches = alignment => alignment.tokenOps.filter(op => op.type === 'equal')
@@ -121,4 +122,51 @@ test('perfect long dictation covers every token and character; a local wrong wor
   assert.equal(wrong.score.words.incorrect, 1);
   assert.deepEqual(summarize(wrong.changes.wrong), [[716, 'supports', 'contests']]);
   assert.equal(wrong.changes.notReached.length, 0);
+});
+
+test('V3 separates reached position, correctness and credited speed', () => {
+  const ref = 'The court reviewed the evidence and issued a final judgment today.';
+  const score = typed => scoreFromAlignment(align(ref, typed, DICTATION_SCORE_VERSION), 30_000);
+  assert.equal(DICTATION_SCORE_VERSION, 3);
+  assert.equal(score(ref).netWpm, 26);
+  for (const length of [1, 2, 5, 12, 40, 100, 250]) {
+    const extra = score(ref + ' ' + 'x'.repeat(length));
+    assert.equal(extra.netWpm, 26);
+    assert.equal(extra.accuracy, 92);
+    const wrong = score(ref.replace('reviewed', 'x'.repeat(length)));
+    assert.equal(wrong.netWpm, 22);
+    assert.equal(wrong.completion, 100);
+    assert.equal(wrong.accuracy, 91);
+    assert.ok(wrong.rawWpm >= wrong.netWpm);
+  }
+  assert.equal(score(ref.slice(0, -1)).completion, 100);
+  assert.equal(score(ref.slice(0, -1)).accuracy, 91);
+  assert.equal(score('The court reviewed').completion, 27);
+  assert.equal(score('The court reviewed').accuracy, 100);
+  assert.equal(score(ref.replace('reviewed ', '')).words.missed, 1);
+  assert.equal(score(ref.replace('reviewed ', '')).completion, 100);
+  assert.equal(score(ref.replaceAll(' ', '   ')).netWpm, 26);
+  assert.equal(score('completely unrelated words').netWpm, 0);
+});
+
+test('V3 separates attempted items from passage progression and resists padding', () => {
+  const sentence = "We've cross-checked every entry, twice.";
+  const ref = Array(40).fill(sentence).join(' ');
+  for (let n = 1; n <= 40; n++) {
+    const text = Array(n).fill(sentence).join(' ');
+    const exact = scoreFromAlignment(align(ref, text, 3), 60_000);
+    assert.equal(exact.netWpm, Math.round(text.length / 5));
+    assert.equal(exact.accuracy, 100);
+    assert.equal(exact.attemptedCoverage, Math.floor(100 * n / 40));
+    assert.equal(exact.completion, Math.min(100, Math.floor(100 * n * 7 / 279)));
+    const typo = scoreFromAlignment(align(ref, text.replace('every', 'x'.repeat(n * 3)), 3), 60_000);
+    assert.equal(typo.netWpm, Math.round((text.length - 7) / 5));
+    assert.equal(typo.words.incorrect, 1);
+    assert.equal(typo.completion, exact.completion);
+    assert.equal(typo.attemptedCoverage, exact.attemptedCoverage);
+  }
+  const omitted = scoreFromAlignment(align(sentence, sentence.replace('every ', ''), 3), 60_000);
+  assert.equal(omitted.attemptedCoverage, 85);
+  assert.equal(omitted.completion, 100);
+  assert.equal(omitted.accuracy, 85);
 });

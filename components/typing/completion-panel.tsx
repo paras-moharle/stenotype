@@ -28,7 +28,7 @@ export function CompletionPanel({
   dictationTexts?: { typed: string; reference: string };
 }) {
   const review = referenceReview(score.alignment, false);
-  const includesUntouched = score.alignment.version !== DICTATION_SCORE_VERSION;
+  const includesUntouched = score.alignment.version === 1;
   const showNotReached = timed || review.remainingItems > 0;
   const rows = [
     { label: 'Words', stats: score.words, remaining: review.remainingWords },
@@ -77,7 +77,9 @@ export function CompletionPanel({
       </div>
 
       <p className="text-xs text-muted-foreground">
-        {score.items.correct} of {score.alignment.evaluatedItems} evaluated items were correct. Coverage measures characters.
+        {score.items.correct} of {score.alignment.evaluatedItems} evaluated items were correct. {score.alignment.version === DICTATION_SCORE_VERSION
+          ? `You attempted ${score.attemptedCoverage}% of all items. Passage covered tracks progress to the final word. Net WPM credits correctly matched text.`
+          : 'Coverage measures characters.'}
         {showNotReached && review.evaluatedTailOmissions > 0 && (
           <> Accuracy also counted {review.evaluatedTailOmissions} unreached {review.evaluatedTailOmissions === 1 ? 'item' : 'items'} aligned before extra input.</>
         )}

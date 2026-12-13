@@ -649,6 +649,11 @@ test('authenticated catalog actions load the exact dictation, leaving the active
   assert.equal(await cdp.evaluate('window.logoutPosts'), 0, 'logout is still waiting for the cookie lock');
   await clickLogoutAction('Stop waiting');
   await cdp.waitFor("document.body.textContent.includes('Check sign-out status')");
+  // Hold the lock for a second attempt to exercise the automatic cutoff too.
+  await clickLogoutAction('Retry sign-out');
+  await cdp.waitFor("document.body.textContent.includes('This request was not sent.')");
+  assert.equal(await cdp.evaluate('window.logoutPosts'), 0, 'the queue deadline prevents a late POST');
+  assert.equal(await cdp.evaluate("document.querySelector('[data-typing-input]').value"), typed);
   await cdp.evaluate('window.releaseIncidentLock()');
   assert.equal(await cdp.evaluate('window.logoutPosts'), 0, 'stopping a queued operation cancels its pending POST');
   await clickLogoutAction('Retry sign-out');
@@ -1468,6 +1473,9 @@ test('admin filters and action popovers support keyboard and narrow viewports', 
   assert.equal(request.method, 'DELETE');
   assert.equal(responseStatusCode, 200);
   await cdp.waitFor("Array.from(document.querySelectorAll('[role=status]')).some(node => node.textContent === 'Deleting account…')");
+  assert.equal(await cdp.evaluate("Array.from(document.querySelectorAll('button')).find(button => button.textContent.trim() === 'Add Student').disabled"), false);
+  assert.equal(await cdp.evaluate(`(${studentMenu}).disabled`), true);
+  assert.ok(await cdp.evaluate("Array.from(document.querySelectorAll('button')).some(button => button.textContent.trim() === 'Manage' && !button.disabled)"), 'another account remains manageable');
   assert.ok(await cdp.evaluate(`!!(${studentMenu})`), 'student remains until deletion is confirmed in the browser');
   const refreshing = nextEvent('Fetch.requestPaused');
   await cdp.send('Fetch.continueResponse', { requestId });

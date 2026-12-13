@@ -74,8 +74,16 @@ export function useAdminList<Row>(resource: 'students' | 'dictations', initial: 
     const timer = window.setTimeout(async () => {
       try {
         const response = await fetch(`/api/admin/${resource}?${scope}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) });
-        if (!response.ok) throw new Error();
+        if (!response.ok) {
+          const message = response.status === 401 ? 'Session ended. Sign in again.'
+            : response.status === 403 ? 'Administrator access denied.'
+            : response.status === 429 ? 'Too many requests. Wait before retrying.'
+            : `Could not load ${resource}. Try again.`;
+          if (!controller.signal.aborted) setSettled({ key, scope, rows: [], more: false, error: message });
+          return;
+        }
         const data = await response.json();
+        if (!Array.isArray(data?.[resource]) || typeof data?.page?.hasMore !== 'boolean') throw new TypeError();
         if (!controller.signal.aborted && adminListRequest(readAdminListView(new URLSearchParams(window.location.search))).toString() === scope) {
           if (page > 1 && data[resource].length === 0) {
             changeView({ page: 1 }, true);

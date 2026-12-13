@@ -17,7 +17,7 @@
  *     start-anchored token alignment (exact prefix/suffix trim +
  *     Levenshtein DP). Accuracy, review colors, and
  *     missed/not-reached all derive from this one alignment.
- *   - Character alignment is kept only for completion / errors /
+ *   - Character alignment is kept only for legacy completion / errors /
  *     distance (character coverage). It is NOT used to decide
  *     which words were reached — that was the source of the
  *     "colors vs missed words disagree" bug.
@@ -98,8 +98,8 @@ export type TokenDiffEntry = {
   tokenKind: TokenKind;
 };
 
-export const DICTATION_SCORE_VERSION = 2;
-export type ScoreVersion = 1 | typeof DICTATION_SCORE_VERSION;
+export const DICTATION_SCORE_VERSION = 3;
+export type ScoreVersion = 1 | 2 | typeof DICTATION_SCORE_VERSION;
 
 export type AlignmentResult = {
   version: ScoreVersion;
@@ -151,13 +151,15 @@ export type ScoreResult = {
   errors: number;
   /** Exact attempted-item accuracy, 0–100; untouched tail is excluded. */
   accuracy: number;
-  /** Reference characters covered, 0–100. */
+  /** Reference items actually paired with input, excluding omissions. */
+  attemptedCoverage: number;
+  /** V3 progression to the final word. V1/V2 retain character coverage. */
   completion: number;
   /** Net WPM alias. */
   wpm: number;
   /** Gross WPM: typed characters / 5 / elapsed minutes. */
   rawWpm: number;
-  /** Gross WPM adjusted by attempted-item accuracy. */
+  /** V3 credits exact tokens. Legacy versions weight gross speed by accuracy. */
   netWpm: number;
   elapsedMs: number;
   /** False when the attempt is too short to score reliably. */
@@ -319,7 +321,7 @@ function alignTokens(
   typed: Token[],
   version: ScoreVersion,
 ): TokenAlignmentOp[] {
-  const partial = version === DICTATION_SCORE_VERSION;
+  const partial = version !== 1;
   const insertCost = (token: Token) => !partial ? 1 : token.kind === 'word' ? 3 : 2;
   const deleteCost = (token: Token) => partial && token.kind === 'word' ? 2 : 1;
   const substitutionScale = partial ? 2 : 1;
@@ -721,8 +723,8 @@ export function align(
   const reached = lastPair && 'refIndex' in lastPair ? lastPair.refIndex : -1;
   const reachedEnd = reached >= 0 && reached >= lastWord
     ? n : (refTokens[reached]?.end ?? 0);
-  const characterEnd = version === DICTATION_SCORE_VERSION ? reachedEnd : n;
-  const ops = version === DICTATION_SCORE_VERSION
+  const characterEnd = version !== 1 ? reachedEnd : n;
+  const ops = version !== 1
     ? dictationCharacters(reference, typed, refTokens, typedTokens, tokenOps)
     : alignCharacters(reference, typed);
 
@@ -1079,7 +1081,7 @@ export function scoreFromAlignment(
             )
           );
 
-  const completion =
+  const legacyCompletion =
     r === 0
       ? t === 0 ? 100 : 0
       : Math.max(
@@ -1098,13 +1100,41 @@ export function scoreFromAlignment(
 
   const exactWpm = scored && minutes > 0 ? t / 5 / minutes : 0;
   const rawWpm = Math.round(exactWpm);
-  const netWpm = Math.round((exactWpm * accuracy) / 100);
+  let completion = legacyCompletion;
+  let netWpm = Math.round((exactWpm * accuracy) / 100);
+  if (alignment.version === DICTATION_SCORE_VERSION) {
+    // Count only exact tokens and the space between adjacent exact tokens.
+    // An extra or a longer substitution cannot earn speed credit.
+    let credit = 0;
+    let reached = 0;
+    let previousEnd: number | undefined;
+    for (const op of alignment.tokenOps) {
+      if (op.type === 'equal' || op.type === 'substitute') {
+        reached = op.refIndex + 1;
+      }
+      if (op.type !== 'equal') {
+        previousEnd = undefined;
+        continue;
+      }
+      const token = alignment.refTokens[op.refIndex];
+      if (previousEnd !== undefined && token.start > previousEnd) credit++;
+      credit += token.end - token.start;
+      previousEnd = token.end;
+    }
+    const lastWord = alignment.refTokens.findLastIndex(token => token.kind === 'word');
+    const target = lastWord < 0 ? alignment.refTokens.length : lastWord + 1;
+    completion = target ? Math.min(100, Math.floor(100 * reached / target)) : legacyCompletion;
+    netWpm = scored ? Math.round(Math.min(credit, t) / 5 / minutes) : 0;
+  }
 
   return {
     typed: t,
     correct: alignment.matches,
     errors: alignment.typedErrors,
     accuracy,
+    attemptedCoverage: alignment.refTokens.length
+      ? Math.floor(100 * (alignment.items.correct + alignment.items.incorrect) / alignment.refTokens.length)
+      : 0,
     completion,
     wpm: netWpm,
     rawWpm,
