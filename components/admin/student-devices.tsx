@@ -8,6 +8,14 @@ type Device = { id: string; createdAt: string; lastUsedAt: string; active: boole
 type Registry = { limit: number | null; devices: Device[]; nextCursor?: string; hasActiveSession?: boolean };
 type Action = { action: 'limit'; limit: number | null; expectedLimit: number | null } | { action: 'remove'; deviceId: string } | { action: 'reset' };
 
+function validRegistry(value: Registry | null): value is Registry {
+  return value != null && (value.limit === null || (Number.isInteger(value.limit) && value.limit >= 1 && value.limit <= 10))
+    && Array.isArray(value.devices) && value.devices.every(device =>
+      typeof device?.id === 'string' && typeof device.active === 'boolean' &&
+      Number.isFinite(Date.parse(device.createdAt)) && Number.isFinite(Date.parse(device.lastUsedAt)) &&
+      [device.browser, device.operatingSystem].every(label => label == null || typeof label === 'string'));
+}
+
 export function StudentDevices({ studentId, onBindingsChanged }: {
   studentId: string;
   onBindingsChanged: (active: boolean) => void;
@@ -26,7 +34,9 @@ export function StudentDevices({ studentId, onBindingsChanged }: {
     const url = after ? endpoint + '?' + new URLSearchParams({ after }) : endpoint;
     const result = await fetch(url, { cache: 'no-store', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000) });
     if (!result.ok) throw new Error('Could not load devices.');
-    return result.json();
+    const data = await result.json();
+    if (!validRegistry(data)) throw new TypeError();
+    return data;
   }, [endpoint]);
 
   function show(state: Registry) {
@@ -72,9 +82,12 @@ export function StudentDevices({ studentId, onBindingsChanged }: {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(action), signal: AbortSignal.timeout(20_000),
       });
+      if (response.status >= 500) throw new Error();
       const data = await response.json();
+      if (response.ok && (!validRegistry(data) ||
+          (action.action !== 'limit' && typeof data.hasActiveSession !== 'boolean'))) throw new TypeError();
       if (!response.ok) {
-        setError(data.error || 'Device settings could not be saved.');
+        setError(typeof data?.error === 'string' ? data.error : 'Device settings could not be saved.');
         if (response.status === 404 || response.status === 409) {
           show(await read());
           setTrail([]);
@@ -89,7 +102,18 @@ export function StudentDevices({ studentId, onBindingsChanged }: {
       setStatus(action.action === 'limit' ? 'Device limit saved.' : action.action === 'remove' ? 'Device removed.' : 'Device registrations reset.');
     } catch {
       setError('Could not confirm the change. Review the current device settings before trying again.');
-      await read().then(state => { show(state); setTrail([]); }).catch(() => undefined);
+      setRegistry(null);
+      try {
+        const current = await read();
+        show(current);
+        setTrail([]);
+        // GET only reports activity on the returned page. Absence on a partial
+        // page cannot prove that the student has no session.
+        const hasActive = current.devices.some(device => device.active);
+        if (hasActive || !current.nextCursor) onBindingsChanged(hasActive);
+      } catch {
+        setError('Device state unavailable. Reopen this section to refresh before making another change.');
+      }
     } finally {
       active.current = false;
       setOperation(null);

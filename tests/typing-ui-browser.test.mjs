@@ -1468,6 +1468,9 @@ test('admin filters and action popovers support keyboard and narrow viewports', 
   assert.equal(request.method, 'DELETE');
   assert.equal(responseStatusCode, 200);
   await cdp.waitFor("Array.from(document.querySelectorAll('[role=status]')).some(node => node.textContent === 'Deleting account…')");
+  assert.equal(await cdp.evaluate("Array.from(document.querySelectorAll('button')).find(button => button.textContent.trim() === 'Add Student').disabled"), false);
+  assert.equal(await cdp.evaluate(`(${studentMenu}).disabled`), true);
+  assert.ok(await cdp.evaluate("Array.from(document.querySelectorAll('button')).some(button => button.textContent.trim() === 'Manage' && !button.disabled)"), 'another account remains manageable');
   assert.ok(await cdp.evaluate(`!!(${studentMenu})`), 'student remains until deletion is confirmed in the browser');
   const refreshing = nextEvent('Fetch.requestPaused');
   await cdp.send('Fetch.continueResponse', { requestId });

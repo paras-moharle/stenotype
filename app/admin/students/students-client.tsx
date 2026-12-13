@@ -52,6 +52,13 @@ const blankForm: FormState = {
   phone: '',
 };
 
+function adminFailure(status: number, detail?: string) {
+  if (status === 401) return 'Your session ended. Sign in again and verify the student record.';
+  if (status === 403) return 'Access denied. Check your administrator account.';
+  if (status === 429) return 'Too many requests. Wait before trying again.';
+  return typeof detail === 'string' ? detail : 'The server rejected the change. Review the account details.';
+}
+
 export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Student> }) {
   const list = useAdminList<Student>('students', initial);
   const { query, rows: filtered, loading } = list;
@@ -61,7 +68,17 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<Student | null>(null);
   const [progress, setProgress] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<Set<string>>(new Set());
+  const deleteRequests = useRef(new Set<string>());
+  const [reviewRequired, setReviewRequired] = useState(false);
   const pending = progress !== null;
+  const blocked = pending || reviewRequired;
+
+  function reconcile(message: string) {
+    setError(message);
+    setReviewRequired(true);
+    list.reload();
+  }
   const active = useRef(false);
   const [original, setOriginal] = useState<Student | null>(null);
   const [resetValue, setResetValue] = useState('');
@@ -70,7 +87,7 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
   const [confirmName, setConfirmName] = useState('');
 
   function startAction(message: string) {
-    if (active.current) return false;
+    if (active.current || reviewRequired) return false;
     active.current = true;
     setProgress(message);
     setError(null);
@@ -86,6 +103,7 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
   function openStudent(student: Student) {
     setError(null);
     setShowDevices(false);
+    setReviewRequired(false);
     setOriginal(student);
     setEditing(student);
     setResetValue('');
@@ -98,9 +116,11 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
     setShowForm(false);
   }
 
+  const unsaved = original && JSON.stringify(original) !== JSON.stringify(editing);
+
   function dismissManage() {
     if (pending) return;
-    if (original && JSON.stringify(original) !== JSON.stringify(editing) &&
+    if (unsaved &&
       !window.confirm('Discard unsaved changes?')) return;
     setEditing(null);
     setNewCredential('');
@@ -121,10 +141,9 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
         body: JSON.stringify(form),
       });
 
-      if (!res.ok) {
-        const data = await res.json();
-        throw new Error(data.error || 'Failed to create student');
-      }
+      const data = await res.json().catch(() => null);
+      if (res.status >= 500 || (res.ok && typeof data?.student?.id !== 'string')) throw new TypeError();
+      if (!res.ok) throw new Error(adminFailure(res.status, data?.error));
 
       setToast(`${form.name} created.`);
       setShowForm(false);
@@ -132,8 +151,7 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
       list.reload();
     } catch (err) {
       if (err instanceof DOMException || err instanceof TypeError) {
-        setError('The request ended before the server outcome was confirmed. Check the refreshed list before trying again.');
-        list.reload();
+        reconcile('Change unconfirmed. Close this dialog and check the refreshed list before trying again.');
         return;
       }
       setError(err instanceof Error ? err.message : 'Failed to create student');
@@ -142,6 +160,7 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
 
   const handleAccount = async (student: Student, action: 'access' | 'revoke' | 'update') => {
     if (active.current) return;
+    if (action !== 'update' && unsaved) { setError('Save or discard your edits before changing access or revoking sessions.'); return; }
     const disabled = student.user.banned || student.status !== 'ACTIVE';
     if (action === 'access' && !disabled && !window.confirm(`Suspend ${student.user.name} and revoke their sessions?`)) return;
     if (action === 'revoke' && !window.confirm(`Sign out ${student.user.name} from all sessions?`)) return;
@@ -169,7 +188,15 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
         body: payload ? JSON.stringify(payload) : undefined,
       });
       const data = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(data?.error || 'The account could not be updated.');
+      if (response.status >= 500) throw new TypeError();
+      if (!response.ok) {
+        const message = adminFailure(response.status, data?.error);
+        if ([404, 409].includes(response.status)) return reconcile(message);
+        throw new Error(message);
+      }
+      const confirmed = action === 'update' ? data?.student?.id === student.id
+        : action === 'access' ? data?.success === true : Number.isInteger(data?.revoked);
+      if (!confirmed) throw new TypeError();
       const message = action === 'revoke'
         ? data?.revoked ? 'sessions revoked' : 'has no active session'
         : action === 'access' ? disabled ? 'access restored' : 'suspended; sessions revoked' : 'updated';
@@ -178,8 +205,7 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
       list.reload();
     } catch (err) {
       if (err instanceof DOMException || err instanceof TypeError) {
-        setError('The request ended before the server outcome was confirmed. Check the refreshed list before trying again.');
-        list.reload();
+        reconcile('Change unconfirmed. Close this dialog and check the refreshed list before trying again.');
         return;
       }
       setError(err instanceof Error ? err.message : 'The account could not be updated.');
@@ -187,18 +213,22 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
   };
 
   const handleDelete = async (student: Student) => {
-    if (pending || !confirm(`Permanently delete ${student.user.name}? 0 saved results will be removed.`)) return;
-    if (!startAction('Deleting account…')) return;
+    if (deleteRequests.current.has(student.id) || !confirm(`Permanently delete ${student.user.name}? 0 saved results will be removed.`)) return;
+    deleteRequests.current.add(student.id);
+    setDeleting(new Set(deleteRequests.current));
+    setError(null);
+    setToast(null);
     try {
       const res = await fetch(`/api/admin/students/${student.id}`, {
         signal: AbortSignal.timeout(30_000),
         method: 'DELETE',
       });
 
+      const data = await res.json().catch(() => null);
+      if (res.status >= 500 || (res.ok && data?.success !== true)) throw new TypeError();
       if (!res.ok) {
-        const data = await res.json().catch(() => null);
-        setError(data?.error ?? 'Deletion could not be confirmed. Review the refreshed list before trying again.');
-        if (res.status === 404 || res.status >= 500) list.reload();
+        setError(adminFailure(res.status, data?.error));
+        if ([404, 409].includes(res.status)) list.reload();
         return;
       }
 
@@ -207,7 +237,10 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
     } catch {
       setError('Deletion was not confirmed. Review the refreshed list before trying again.');
       list.reload();
-    } finally { finishAction(); }
+    } finally {
+      deleteRequests.current.delete(student.id);
+      setDeleting(new Set(deleteRequests.current));
+    }
   };
 
   const resetPassword = async (student: Student) => {
@@ -224,7 +257,14 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
         body: JSON.stringify({ action: 'reset-password', password: resetValue || undefined, expectedCredentialRevision: student.user.updatedAt }),
       });
       const data = await response.json().catch(() => null);
-      if (!response.ok || !data?.password) throw new Error(data?.error ?? 'Password reset could not be confirmed.');
+      if (response.status >= 500 || (response.ok && (!data?.password || !data.credentialRevision))) {
+        return reconcile('Reset unconfirmed. Reopen the refreshed account before issuing another password.');
+      }
+      if (!response.ok) {
+        const message = adminFailure(response.status, data?.error);
+        if ([404, 409].includes(response.status)) return reconcile(message);
+        throw new Error(message);
+      }
       const withResetCredential = (current: Student | null) => current?.id === student.id ? {
         ...current,
         user: { ...current.user, updatedAt: data.credentialRevision, _count: { sessions: 0 } },
@@ -237,8 +277,7 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
       list.reload();
     } catch (failure) {
       if (failure instanceof DOMException || failure instanceof TypeError) {
-        setError('The request ended before the server outcome was confirmed. Check the refreshed list before trying again.');
-        list.reload();
+        reconcile('Change unconfirmed. Close this dialog and check the refreshed list before trying again.');
         return;
       }
       setError(failure instanceof Error ? failure.message : 'Could not reset the password.');
@@ -260,8 +299,9 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
           setEditing(null);
           list.reload();
         }
-        throw new Error(data?.error ?? 'Deletion could not be confirmed.');
+        throw new Error(adminFailure(response.status, data?.error));
       }
+      if (data?.success !== true || !Number.isInteger(data.deletedResults)) throw new TypeError();
       setToast(`${purge.user.name} and ${data.deletedResults} saved results deleted.`);
       setPurge(null);
       setEditing(null);
@@ -269,8 +309,7 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
       list.removeConfirmed(row => row.id === purge.id);
     } catch (failure) {
       if (failure instanceof DOMException || failure instanceof TypeError) {
-        setError('The request ended before the server outcome was confirmed. Check the refreshed list before trying again.');
-        list.reload();
+        reconcile('Change unconfirmed. Close this dialog and check the refreshed list before trying again.');
         return;
       }
       setError(failure instanceof Error ? failure.message : 'Could not delete the student.');
@@ -332,8 +371,8 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
       header: 'Actions',
       render: (s: Student) => (
         <div className="flex gap-2">
-          <Button variant="outline" disabled={pending} onClick={() => openStudent(s)}>Manage</Button>
-          <AdminRowActions label={`More actions for ${s.user.name}`} disabled={pending}>
+          <Button variant="outline" disabled={deleting.has(s.id) || list.refreshing} onClick={() => openStudent(s)}>{deleting.has(s.id) ? 'Deleting…' : 'Manage'}</Button>
+          <AdminRowActions label={`More actions for ${s.user.name}`} disabled={deleting.has(s.id) || list.refreshing}>
             <a href={`/admin/results?student=${encodeURIComponent(s.id)}`}>View results</a>
             <a href={`/admin/login-history?student=${encodeURIComponent(s.user.id)}`}>View login history</a>
             {s._count.typingAttempts === 0 && <>
@@ -352,7 +391,7 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
         title="Students"
         description="Manage student accounts"
         action={
-          <Button onClick={() => setShowForm(true)}>
+          <Button disabled={reviewRequired && (list.refreshing || Boolean(list.error))} onClick={() => { setReviewRequired(false); setError(null); setShowForm(true); }}>
             <Plus className="mr-2 h-4 w-4" />
             Add Student
           </Button>
@@ -377,7 +416,7 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
         <div className="rounded-2xl border border-success/30 bg-success/10 p-4 text-success">
           {toast}
           <button
-            onClick={() => setToast(null)}
+            aria-label="Dismiss notification" onClick={() => setToast(null)}
             className="ml-2 text-success hover:text-success"
           >
             <X className="h-4 w-4" />
@@ -385,6 +424,7 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
         </div>
       )}
 
+      {deleting.size > 0 && <p role="status">Deleting account…</p>}
       {progress && !showForm && !editing && !purge && <p role="status">{progress}</p>}
       {list.refreshing && <p role="status" className="text-sm text-muted-foreground">Refreshing students…</p>}
       {loading ? (
@@ -406,7 +446,7 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
           }
           action={
             query ? undefined : (
-              <Button onClick={() => setShowForm(true)}>
+              <Button disabled={reviewRequired && (list.refreshing || Boolean(list.error))} onClick={() => { setReviewRequired(false); setError(null); setShowForm(true); }}>
                 Add student
               </Button>
             )
@@ -426,9 +466,9 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
         <Modal title="Manage student" onClose={dismissManage}>
           <form className="space-y-5 p-5 sm:p-6" onSubmit={(event) => { event.preventDefault(); void handleAccount(editing, 'update'); }}>
             <div><h2 className="text-h2 font-semibold">Manage student</h2><p className="text-sm text-muted-foreground">{editing.user.email}</p></div>
-            <label className="block"><span className="field-label">Name</span><input className="field" required value={editing.user.name}
+            <label className="block"><span className="field-label">Name</span><input readOnly={pending} className="field" required value={editing.user.name}
               onChange={(event) => setEditing({ ...editing, user: { ...editing.user, name: event.target.value } })} /></label>
-            <label className="block"><span className="field-label">Email</span><input type="email" className="field" maxLength={254} required value={editing.user.email}
+            <label className="block"><span className="field-label">Email</span><input readOnly={pending} type="email" className="field" maxLength={254} required value={editing.user.email}
               onChange={(event) => setEditing({ ...editing, user: { ...editing.user, email: event.target.value } })} /></label>
             <dl className="grid grid-cols-2 gap-2 text-xs">
               <div><dt className="text-muted-foreground">Created</dt><dd>{formatISTDateTime(editing.createdAt)}</dd></div>
@@ -436,28 +476,28 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
               <div><dt className="text-muted-foreground">Current session</dt><dd>{editing.user._count.sessions && !editing.user.banned && editing.status === 'ACTIVE' ? 'Active session' : 'None'}</dd></div>
               <div><dt className="text-muted-foreground">Saved results</dt><dd>{editing._count.typingAttempts}</dd></div>
             </dl>
-            <label className="block"><span className="field-label">Phone</span><input className="field" type="tel" value={editing.phone ?? ''}
+            <label className="block"><span className="field-label">Phone</span><input readOnly={pending} className="field" type="tel" value={editing.phone ?? ''}
               onChange={(event) => setEditing({ ...editing, phone: event.target.value })} /></label>
             {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
             <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={pending}>{progress ?? 'Save changes'}</Button>
+              <Button type="submit" disabled={blocked}>{progress ?? 'Save changes'}</Button>
               <Button type="button" variant="outline" disabled={pending} onClick={dismissManage}>Cancel</Button>
             </div>
             <div className="flex flex-wrap gap-2 border-t border-border pt-4">
-              <Button type="button" variant="outline" disabled={pending} onClick={() => handleAccount(editing, 'revoke')}>Revoke session</Button>
-              <Button type="button" variant={editing.user.banned || editing.status !== 'ACTIVE' ? 'outline' : 'destructive'} disabled={pending} onClick={() => handleAccount(original ?? editing, 'access')}>
+              <Button type="button" variant="outline" disabled={blocked} onClick={() => handleAccount(editing, 'revoke')}>Revoke session</Button>
+              <Button type="button" variant={editing.user.banned || editing.status !== 'ACTIVE' ? 'outline' : 'destructive'} disabled={blocked} onClick={() => handleAccount(original ?? editing, 'access')}>
                 {editing.user.banned || editing.status !== 'ACTIVE' ? 'Restore access' : 'Suspend access'}
               </Button>
             </div>
             <div className="flex flex-wrap gap-2">
               <Button asChild variant="outline"><Link href={`/admin/results?student=${encodeURIComponent(editing.id)}`}>View results</Link></Button>
               <Button asChild variant="outline"><Link href={`/admin/login-history?student=${encodeURIComponent(editing.user.id)}`}>Login history</Link></Button>
-              <Button type="button" disabled={pending} variant="destructive" onClick={() => {
+              <Button type="button" disabled={blocked || Boolean(unsaved)} variant="destructive" onClick={() => {
                 setConfirmName(''); setError(null); setNewCredential(''); setPurge(original ?? editing);
               }}>Delete account and results</Button>
             </div>
             <div className="space-y-2 border-t border-border pt-4">
-              <Button type="button" variant="outline" disabled={pending} aria-expanded={showDevices}
+              <Button type="button" variant="outline" disabled={blocked} aria-expanded={showDevices}
                 onClick={() => setShowDevices(value => !value)}>Registered devices</Button>
               {showDevices && <StudentDevices key={editing.id} studentId={editing.id} onBindingsChanged={active => {
                 const synchronize = (value: Student | null) => value?.id === editing.id ? {
@@ -470,10 +510,10 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
             </div>
             <div className="space-y-2 border-t border-border pt-4">
               <label className="block"><span className="field-label">Replacement password (optional)</span>
-                <input type="password" className="field" autoComplete="new-password" value={resetValue} maxLength={128}
+                <input readOnly={pending} type="password" className="field" autoComplete="new-password" value={resetValue} maxLength={128}
                   onChange={event => setResetValue(event.target.value)} placeholder="Leave blank to generate" />
               </label>
-              <Button type="button" variant="outline" disabled={pending || Boolean(newCredential)} onClick={() => resetPassword(original ?? editing)}>Reset password</Button>
+              <Button type="button" variant="outline" disabled={blocked || Boolean(newCredential)} onClick={() => resetPassword(original ?? editing)}>Reset password</Button>
               {newCredential && <div className="space-y-2 rounded-xl border border-border p-3" role="status">
                 <p className="text-sm">Copy this password for private delivery. It will close with this dialog.</p>
                 <input className="field font-mono" readOnly value={newCredential} aria-label="Replacement password" onFocus={event => event.target.select()} />
@@ -496,7 +536,7 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
           </label>
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="destructive" disabled={pending || confirmName !== purge.user.name} onClick={purgeStudent}>
+            <Button type="button" variant="destructive" disabled={blocked || confirmName !== purge.user.name} onClick={purgeStudent}>
               {pending ? 'Deleting…' : 'Delete account and results'}
             </Button>
             <Button type="button" variant="outline" disabled={pending} onClick={() => setPurge(null)}>Cancel</Button>
@@ -521,7 +561,8 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
               </Button>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit}>
+              <fieldset className="min-w-0 space-y-4" disabled={pending}>
               {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
               <div>
                 <label htmlFor="student-name" className="field-label">Name</label>
@@ -575,7 +616,7 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
               </div>
 
               <div className="flex gap-2 pt-2">
-                <Button type="submit" className="flex-1" disabled={pending}>
+                <Button type="submit" className="flex-1" disabled={blocked}>
                   {pending ? 'Creating…' : 'Create student'}
                 </Button>
                 <Button
@@ -587,6 +628,7 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
                   Cancel
                 </Button>
               </div>
+              </fieldset>
             </form>
           </div>
         </Modal>
