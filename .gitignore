@@ -55,3 +55,16 @@ next-env.d.ts
 /test-results/
 /playwright-report/
 /screenshots/
+
+# Local credentials and network captures
+.envrc
+*.key
+*.p12
+*.pfx
+*.har
+.pgpass
+.netrc
+id_rsa
+id_dsa
+id_ecdsa
+id_ed25519

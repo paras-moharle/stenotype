@@ -30,7 +30,17 @@ if [[ "$mode" == mandatory ]]; then
   export STENO_EXPECT_LEGACY_FIXTURE=YES
   pnpm typecheck
   pnpm lint
-  env -u STENO_E2E_URL -u SMOKE_BASE_URL -u STENO_INTEGRATION_DATABASE_URL -u STENO_CAPACITY_TEST_URL pnpm test
+  # Integration suites run under the dedicated fixture and zero-skip gates.
+  shopt -s globstar nullglob
+  offline=()
+  for suite in tests/**/*.test.mjs; do
+    case "$suite" in
+      tests/db-integration.test.mjs|tests/auth-http.test.mjs|tests/db-capacity-http.test.mjs|tests/typing-ui-browser.test.mjs) continue ;;
+    esac
+    offline+=("$suite")
+  done
+  (( ${#offline[@]} > 0 ))
+  env -u STENO_E2E_URL -u SMOKE_BASE_URL -u STENO_INTEGRATION_DATABASE_URL -u STENO_CAPACITY_TEST_URL node --import tsx --test "${offline[@]}"
 fi
 pnpm exec prisma migrate deploy
 if [[ "$mode" == mandatory ]]; then pnpm db:check-sync; fi
@@ -69,7 +79,7 @@ start_server() {
     if ! kill -0 "$server_pid" 2>/dev/null; then break; fi
     sleep 1
   done
-  cat "$RUNNER_TEMP/stenotype-$port.log"
+  echo "Server failed to start on port $port. Inspect the private runner log locally." >&2
   return 1
 }
 run_required() {

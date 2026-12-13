@@ -1,4 +1,14 @@
-# December 5 production reliability incident
+# Reliability incidents and open verification
+
+| Open question | Evidence and next check |
+| --- | --- |
+| Why does restoration occasionally stall? | The December capture lacks the Home redirect. Capture Home through usable Dashboard and match browser connection events to ingress timestamps. Record retries separately. |
+| Did sign-out reach the server? | Two aborted requests had no response headers. Confirm revocation against the original session and check draft retention after a lost response. Never infer success from a timeout. |
+| Where does cold latency occur? | Separate pool checkout, connection setup, SQL and browser delivery. Compare idle and warm requests on the same revision. A blocked HAR interval alone cannot identify the responsible layer. |
+
+Use the [hosted verification procedure](hosted-incident-verification.md) for isolated testing. Keep raw captures private. The [stabilization archive](archive/stabilization/) preserves earlier decisions, measurements and unresolved findings. Its release decisions apply to the revisions recorded there.
+
+## December 5 production evidence
 
 **Open.** The user still observed a 10–20 second return to an authenticated workspace. The supplied capture independently records 10–12 second protected document loads and two 30-second aborted sign-out requests. The capture does not include a Home request, so the exact redirect chain for the latest return was not recorded.
 
@@ -59,6 +69,4 @@ Optimized build, Chromium and a disposable loopback PostgreSQL database. Times a
 
 Instrumented reads were one statement each for the session and dashboard data. Median session duration was 5.9 ms across 14 requests. Median dashboard data duration was 2.1 ms admin and 1.7 ms student across seven requests per role. The optional Admin Overview capacity notice is a separate streamed read outside these dashboard-data timings. Logout used one statement for each measured request. These timings explain the local control only. They do not establish a hosted fix.
 
-TypeScript, ESLint, the optimized build, schema validation and synchronization, the legacy migration fixture, and all mandatory suites passed. The offline run passed 218 tests. All 22 gated cases passed across six PostgreSQL, four authenticated HTTP, eleven throttled Chromium and one storage-capacity test. The focused Chromium run also verified both roles could refresh during a paused logout without replaying the request. The deliberately lost response after a real revocation and the exact retained draft are covered by the browser regression. Authenticated hosted and alternate-network comparisons are pending.
-
-[Hosted verification and remaining gates](hosted-incident-verification.md)
+TypeScript, ESLint, the optimized build, schema validation and synchronization, the legacy migration fixture, and all mandatory suites passed. The offline run passed 218 tests. All 22 gated cases passed across six PostgreSQL, four authenticated HTTP, eleven throttled Chromium and one storage-capacity test. The focused Chromium run also verified both roles could refresh during a paused logout without replaying the request. The deliberately lost response after a real revocation and the exact retained draft are covered by the browser regression.

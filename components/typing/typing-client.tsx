@@ -666,7 +666,7 @@ export default function TypingClient({
     timed ? `${duration}s` : 'Untimed',
   ].join(' · ');
 
-  const wordsTyped = (text: string) => countScoredWords(text);
+  const typedWordCount = useMemo(() => countScoredWords(typed), [typed]);
 
   function switchMode(nextMode: Mode) {
     if (nextMode === mode) return;
@@ -852,14 +852,14 @@ export default function TypingClient({
           {isBlind ? (
             <>
               <LiveMetric label={timed ? 'Time left' : 'Elapsed typing'} value={timeDisplay} timer />
-              <LiveMetric label="Words typed" value={wordsTyped(typed)} />
+              <LiveMetric label="Words typed" value={typedWordCount} />
             </>
           ) : (
             <>
               <LiveMetric label="Net WPM" value={state === 'idle' || !alignment || !score.scored ? '—' : score.netWpm} />
               <LiveMetric label="Accuracy" value={state === 'idle' || !alignment ? '—' : `${score.accuracy}%`} />
               <LiveMetric label={timed ? 'Time' : 'Elapsed'} value={timeDisplay} timer />
-              <LiveMetric label="Words" value={`${wordsTyped(typed)}/${scoredReferenceWords}`} />
+              <LiveMetric label="Words" value={`${typedWordCount}/${scoredReferenceWords}`} />
             </>
           )}
         </div>

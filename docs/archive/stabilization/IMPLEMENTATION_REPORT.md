@@ -36,7 +36,7 @@ The previous hosted navigation freeze and multi-second API tail still
 require an authorized isolated Preview. Browser-native traversal that
 cannot be canceled and cross-engine behavior remain release checks.
 See the [checklist](STABILIZATION_TODO.md), [regressions](REGRESSION_TEST_REPORT.md)
-and [rollout sequence](DATABASE_ROLLOUT.md).
+and [rollout sequence](../../../DATABASE_ROLLOUT.md).
 
 ## Post-stabilization independent review
 

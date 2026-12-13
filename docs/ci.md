@@ -2,16 +2,15 @@
 
 Required CI runs on pull requests and pushes to main. Require both **Typecheck, lint, tests, build** and **Dependency and secret checks** in GitHub branch protection. Keep the check names stable. Extended regression runs weekly or on manual dispatch and should stay outside required checks. Both workflows cancel superseded runs in their own group. Documentation changes still run CI so required checks always report.
 
-The required job installs frozen dependencies once, generates Prisma during postinstall, validates the schema and migration path, builds once, and runs four Chromium journeys against isolated PostgreSQL. It runs offline regressions, three database and three authenticated HTTP tests, and one capacity test. The capacity server sets its override separately. The parallel security job scans Git history and the checkout with pinned Gitleaks and audits high and critical dependency advisories. It uses the lockfile without installing application dependencies.
+The required job installs frozen dependencies once, generates Prisma during postinstall, validates the schema and migration path, builds once, and runs four Chromium journeys against isolated PostgreSQL. It runs offline regressions, six database and four authenticated HTTP tests, and one capacity test. The capacity server sets its override separately. The parallel security job scans Git history and the checkout with pinned Gitleaks and audits high and critical dependency advisories. It uses the lockfile without installing application dependencies.
 
 The extended job uses the same harness for 11 browser journeys on a fresh database with CPU and network throttling. It does not repeat static, security or HTTP checks. The runner checks exact selected test counts and zero skips. Browser diagnostics are collected before teardown and uploaded on failure for three days.
 
-| Classification | Scope and rationale |
-| --- | --- |
-| Keep | Scoring, Unicode/punctuation behavior, timing, worker parity, auth/ownership, database concurrency, migrations and capacity tests cover distinct contracts. Local audit utilities remain because the audit runbook references them. |
-| Merge | The isolated production harness handles both workflows and keeps fixture, process and diagnostics rules together. The student journey covers sign-in, blind practice, saved-result replacement and detail review. |
-| Move | Responsive and contrast checks, detailed keyboard/focus, long custom input and remaining result review stay in the extended browser run. |
-| Delete | Removed the mobile 20-row click-through, exact five-line browser geometry and underline decoration tests. Removed the source-string typing surface suite. Pure line-window tests still verify the calculations, and browser smoke coverage keeps first-key focus and actionable menu placement. |
+## Suite boundaries
+
+The offline pass discovers test files recursively and leaves the four fixture-dependent entry points to their dedicated jobs. Keep browser journeys under `tests/browser/` and register them in `tests/typing-ui-browser.test.mjs`. They share a disposable account and run in order to respect device limits. New journeys must be included in the expected counts. Keep local and CI entry points aligned.
+
+Before installing project dependencies, CI checks tracked paths for environment files, private keys, database backups and HAR captures. Only the root `.env.example` is exempt from the environment rule. Use placeholders there. Gitleaks checks content and history independently. Rotate any exposed credential even after removing the file. Server startup logs stay on the runner.
 
 ## Local runs
 
