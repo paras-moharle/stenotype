@@ -27,7 +27,7 @@ const navigation = {
 export function WorkspaceShell({ children, role, pathname, contentClass }: {
   children: React.ReactNode; role: 'student' | 'admin'; pathname: string; contentClass: string;
 }) {
-  const { user, signOut, signingOut, logoutPhase, logoutSlow, checkLogout, stopWaitingForLogout, leaveAfterLogout, resumeAfterLogout, sessionExpired, recheckSession, sessionCheck } = useAuth();
+  const { user, signOut, signingOut, logoutPhase, checkLogout, stopWaitingForLogout, leaveAfterLogout, resumeAfterLogout, sessionExpired, recheckSession, sessionCheck } = useAuth();
   const links = navigation[role];
   const [slowLink, setSlowLink] = useState<{ label: string; href: string } | null>(null);
   const latest = useRef(0);
@@ -45,8 +45,8 @@ export function WorkspaceShell({ children, role, pathname, contentClass }: {
   const logoutMessage = {
     busy: 'Another tab is updating your session. This request was not sent. Check sign-out status or retry.',
     idle: null,
-    revoking: logoutSlow ? 'Sign-out is taking longer than expected.' : null,
-    checking: logoutSlow ? 'The session check is taking longer than expected.' : null,
+    revoking: 'Signing out…',
+    checking: 'Checking sign-out status…',
     unknown: 'Sign-out could not be confirmed. Check its status or retry when the connection is available.',
     active: 'This session is still active. You can retry signing out.',
     different: 'This tab has an older session. Open your current workspace before trying again.',

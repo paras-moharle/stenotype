@@ -36,7 +36,6 @@ type AuthContextValue = {
   signOut: () => Promise<void>;
   signingOut: boolean;
   logoutPhase: LogoutPhase;
-  logoutSlow: boolean;
   checkLogout: () => void;
   stopWaitingForLogout: () => void;
   leaveAfterLogout: () => void;
@@ -85,7 +84,6 @@ export function AuthProvider({
   renewSessionAt?: number;
 }) {
   const [logoutPhase, setLogoutPhase] = useState<LogoutPhase>('idle');
-  const [logoutSlow, setLogoutSlow] = useState(false);
   const logoutIntent = useRef<LogoutIntent | null>(null);
   const logoutRequest = useRef<AbortController | null>(null);
   const signingOut = logoutPhase === 'revoking' || logoutPhase === 'checking';
@@ -264,8 +262,6 @@ export function AuthProvider({
     const controller = new AbortController();
     logoutRequest.current = controller;
     setLogoutPhase(checkOnly ? 'checking' : 'revoking');
-    setLogoutSlow(false);
-    const slowTimer = window.setTimeout(() => setLogoutSlow(true), 4_000);
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
     const trace = globalThis.crypto.randomUUID?.();
     const started = performance.now();
@@ -330,10 +326,8 @@ export function AuthProvider({
         setLogoutPhase(requestStarted === undefined && !signal.aborted ? 'busy' : 'unknown');
       }
     } finally {
-      clearTimeout(slowTimer);
       if (logoutRequest.current === controller) {
         logoutRequest.current = null;
-        setLogoutSlow(false);
       }
       performance.clearMeasures('stenotype:logout');
       performance.measure('stenotype:logout', {
@@ -367,7 +361,6 @@ export function AuthProvider({
       signOut,
       signingOut,
       logoutPhase,
-      logoutSlow,
       checkLogout,
       stopWaitingForLogout,
       leaveAfterLogout,
@@ -377,7 +370,7 @@ export function AuthProvider({
       sessionCheck,
       guestWorkspaceAvailable,
     }),
-    [initialUser, sessionId, signIn, signOut, signingOut, logoutPhase, logoutSlow, checkLogout, stopWaitingForLogout, leaveAfterLogout, resumeAfterLogout, sessionExpired, recheckSession, sessionCheck, guestWorkspaceAvailable]
+    [initialUser, sessionId, signIn, signOut, signingOut, logoutPhase, checkLogout, stopWaitingForLogout, leaveAfterLogout, resumeAfterLogout, sessionExpired, recheckSession, sessionCheck, guestWorkspaceAvailable]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

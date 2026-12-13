@@ -649,6 +649,11 @@ test('authenticated catalog actions load the exact dictation, leaving the active
   assert.equal(await cdp.evaluate('window.logoutPosts'), 0, 'logout is still waiting for the cookie lock');
   await clickLogoutAction('Stop waiting');
   await cdp.waitFor("document.body.textContent.includes('Check sign-out status')");
+  // Hold the lock for a second attempt to exercise the automatic cutoff too.
+  await clickLogoutAction('Retry sign-out');
+  await cdp.waitFor("document.body.textContent.includes('This request was not sent.')");
+  assert.equal(await cdp.evaluate('window.logoutPosts'), 0, 'the queue deadline prevents a late POST');
+  assert.equal(await cdp.evaluate("document.querySelector('[data-typing-input]').value"), typed);
   await cdp.evaluate('window.releaseIncidentLock()');
   assert.equal(await cdp.evaluate('window.logoutPosts'), 0, 'stopping a queued operation cancels its pending POST');
   await clickLogoutAction('Retry sign-out');
