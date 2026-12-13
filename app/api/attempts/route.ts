@@ -84,12 +84,16 @@ export async function POST(request: Request) {
   }
   const attempt = await db.$transaction(async (tx) => {
     const student = await lockStudentAccount(tx, gate.userId);
-    const eligible = student && !student.banned && await tx.studentProfile.findFirst({
-      where: { id: gate.profileId, userId: gate.userId, status: 'ACTIVE', user: {
-        sessions: { some: { id: gate.sessionId, expiresAt: { gt: new Date() } } },
-      } },
-      select: { id: true },
-    });
+    if (!student || student.banned) return 'session-ended' as const;
+    // Serialize with ordinary logout as well as account-level revocation.
+    const [eligible] = await tx.$queryRaw<{ id: string }[]>`
+      SELECT s.id FROM "session" s
+      JOIN "StudentProfile" p ON p."userId" = s."userId"
+      WHERE s.id = ${gate.sessionId} AND s."userId" = ${gate.userId}
+        AND p.id = ${gate.profileId} AND p.status = 'ACTIVE'
+        AND s."expiresAt" > clock_timestamp()
+      FOR SHARE OF s
+    `;
     if (!eligible) return 'session-ended' as const;
     if (ticket.expiresAt <= Date.now()) return null;
     const pair = { studentId_dictationId: { studentId: gate.profileId, dictationId: passageId } };

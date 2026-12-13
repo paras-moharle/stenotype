@@ -391,6 +391,8 @@ test('local admin policy, provisioning and idempotent dictation history', {
   assert.deepEqual(posts.map((response) => response.status), [200, 200]);
   const [result, duplicate] = await Promise.all(posts.map((response) => response.json()));
   assert.equal(result.attemptId, duplicate.attemptId);
+  assert.equal(result.scoreVersion, 3);
+  assert.equal(duplicate.scoreVersion, 3);
   assert.equal(result.score.accuracy, 100);
   assert.equal(result.reference, transcript);
 
@@ -606,7 +608,38 @@ test('local admin policy, provisioning and idempotent dictation history', {
   const purgeId = receipts[0].dictation.id;
   const practiceTicket = (await (await call(`/api/dictations?id=${purgeId}`, { cookie: otherStudent })).json()).practice;
   const purgeAttempt = { ...practiceTicket, passageId: purgeId, typed: content.referenceTranscript, elapsedMs: 60_000 };
-  assert.equal((await call('/api/attempts', { method: 'POST', cookie: otherStudent, body: purgeAttempt })).status, 200);
+  const saveForPurge = () => call('/api/attempts', { method: 'POST', cookie: otherStudent, body: purgeAttempt });
+  const localDb = process.env.STENO_INTEGRATION_DATABASE_URL;
+  if (localDb && process.env.STENO_DISPOSABLE_DB === 'YES' &&
+      ['localhost', '127.0.0.1', '[::1]'].includes(new URL(localDb).hostname)) {
+    // Hold publication after eligibility. A session deletion needs an exclusive
+    // row lock and must not overtake a save that already passed authorization.
+    const blocker = new pg.Client({ connectionString: localDb });
+    await blocker.connect();
+    let saving;
+    try {
+      await blocker.query('BEGIN');
+      await blocker.query('SELECT id FROM "Dictation" WHERE id=$1 FOR UPDATE', [purgeId]);
+      saving = saveForPurge();
+      let waiting = false;
+      for (let i = 0; i < 60 && !waiting; i++) {
+        await blocker.query('SELECT pg_stat_clear_snapshot()');
+        waiting = (await blocker.query('SELECT FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))', [blocker.processID])).rowCount > 0;
+        if (!waiting) await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      assert.ok(waiting, 'save reached publication lock');
+      await assert.rejects(blocker.query(`
+        SELECT s.id FROM "session" s JOIN "user" u ON u.id=s."userId"
+        WHERE u.email=$1 FOR UPDATE OF s NOWAIT
+      `, [process.env.SMOKE_EMAIL]), { code: '55P03' });
+    } finally {
+      await blocker.query('ROLLBACK');
+      await blocker.end();
+    }
+    assert.equal((await saving).status, 200);
+  } else {
+    assert.equal((await saveForPurge()).status, 200);
+  }
   const historyForPurge = async () => (await (await call(`/api/student/attempts?dictationId=${purgeId}`, { cookie: otherStudent })).json()).attempts;
   const [saved] = await historyForPurge();
   const revision = resultRevision({ ...saved, createdAt: new Date(saved.createdAt), submissionKey: practiceTicket.submissionKey });
