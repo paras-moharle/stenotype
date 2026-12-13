@@ -1,5 +1,6 @@
 'use client';
 
+import { useRef, useState } from 'react';
 import { WorkspaceLink as Link } from '@/components/ui/workspace-link';
 import { Activity, BookOpen, Library, Keyboard, LayoutDashboard, LogOut, User, Users } from 'lucide-react';
 import { Logo } from '@/components/site/logo';
@@ -28,7 +29,21 @@ export function WorkspaceShell({ children, role, pathname, contentClass }: {
 }) {
   const { user, signOut, signingOut, logoutPhase, logoutSlow, checkLogout, stopWaitingForLogout, leaveAfterLogout, resumeAfterLogout, sessionExpired, recheckSession, sessionCheck } = useAuth();
   const links = navigation[role];
+  const [slowLink, setSlowLink] = useState<{ label: string; href: string } | null>(null);
+  const latest = useRef(0);
+  function trackDestination(link: { label: string; href: string }) {
+    const id = ++latest.current;
+    setSlowLink(null);
+    const timer = window.setTimeout(() => {
+      if (latest.current === id) setSlowLink(link);
+    }, 4_000);
+    return () => {
+      window.clearTimeout(timer);
+      if (latest.current === id) setSlowLink(null);
+    };
+  }
   const logoutMessage = {
+    busy: 'Another tab is updating your session. This request was not sent. Check sign-out status or retry.',
     idle: null,
     revoking: logoutSlow ? 'Sign-out is taking longer than expected.' : null,
     checking: logoutSlow ? 'The session check is taking longer than expected.' : null,
@@ -70,7 +85,7 @@ export function WorkspaceShell({ children, role, pathname, contentClass }: {
         <nav aria-label={role === 'admin' ? 'Admin workspace' : 'Student workspace'}
           className="grid grid-cols-5 gap-1 border-b border-border bg-surface p-1.5 md:sticky md:top-16 md:flex md:h-[calc(100dvh-4rem)] md:flex-col md:self-start md:border-r md:border-b-0 md:p-2 xl:p-4">
           {links.map(({ href, label, icon: Icon }) => (
-            <Link key={href} href={href} prefetch={false} title={label} aria-label={label}
+            <Link key={href} href={href} onNavigationStart={() => trackDestination({ href, label })} prefetch={false} title={label} aria-label={label}
               aria-current={(pathname === href || (href !== '/admin' && pathname.startsWith(href + '/'))) ? 'page' : undefined}
               className="shell-nav-link min-w-0 justify-center gap-1 px-1 py-2 text-center text-[.69rem] max-md:flex-col xl:justify-start xl:gap-3 xl:px-3 xl:text-left xl:text-sm">
               <Icon className="size-4 shrink-0" aria-hidden />
@@ -79,13 +94,20 @@ export function WorkspaceShell({ children, role, pathname, contentClass }: {
           ))}
         </nav>
         <main id="main-content" tabIndex={-1} className={contentClass}>
+          {slowLink && !logoutMessage && !sessionExpired && (
+            <div role="status" className="fixed inset-x-4 bottom-4 z-50 mx-auto max-w-md rounded-xl border border-border bg-surface p-4 shadow-lg">
+              {slowLink.label} is still loading.{' '}
+              <a className="underline" href={slowLink.href} target="_blank" rel="noopener noreferrer">Open in a new tab</a>
+              <button type="button" className="ml-3 underline" onClick={() => setSlowLink(null)}>Dismiss</button>
+            </div>
+          )}
           {logoutMessage && (
             <div role="status" className="mb-4 rounded-2xl border border-border bg-surface p-4 text-sm">
               <p>{logoutMessage}</p>
               <div className="mt-2 flex flex-wrap gap-4">
                 {signingOut && <button type="button" className="underline" onClick={stopWaitingForLogout}>Stop waiting</button>}
-                {logoutPhase === 'unknown' && <button type="button" className="underline" onClick={checkLogout}>Check sign-out status</button>}
-                {(logoutPhase === 'unknown' || logoutPhase === 'active') && (
+                {(logoutPhase === 'unknown' || logoutPhase === 'busy') && <button type="button" className="underline" onClick={checkLogout}>Check sign-out status</button>}
+                {(logoutPhase === 'unknown' || logoutPhase === 'busy' || logoutPhase === 'active') && (
                   <button type="button" className="underline" onClick={signOut}>Retry sign-out</button>
                 )}
                 {logoutPhase === 'active' && <button type="button" className="underline" onClick={resumeAfterLogout}>Keep working</button>}

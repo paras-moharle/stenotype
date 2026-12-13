@@ -7,7 +7,7 @@ import { forwardRef, useEffect, useRef, useTransition, type ComponentPropsWithou
 
 export const workspaceNavigationEvent = 'stenotype:workspace-navigation';
 
-export function useWorkspaceNavigation(href: string) {
+export function useWorkspaceNavigation(href: string, onStart?: () => () => void) {
   const router = useRouter();
   const departure = usePracticeDeparture();
   const [pending, startTransition] = useTransition();
@@ -24,7 +24,8 @@ export function useWorkspaceNavigation(href: string) {
     if (navigation.current) return;
     const finish = departure ? departure.beginNavigation(href) : () => {};
     if (!finish) return;
-    navigation.current = finish;
+    const settle = onStart?.();
+    navigation.current = () => { finish(); settle?.(); };
     window.dispatchEvent(new Event(workspaceNavigationEvent));
     if (href.startsWith('/student/results/')) {
       performance.clearMarks('stenotype:result-open');
@@ -36,9 +37,9 @@ export function useWorkspaceNavigation(href: string) {
   return { pending, navigate };
 }
 
-export const WorkspaceLink = forwardRef<HTMLAnchorElement, ComponentPropsWithoutRef<typeof Link> & { href: string }>(
-  function WorkspaceLink({ href, children, ...props }, ref) {
-    const { pending, navigate } = useWorkspaceNavigation(href);
+export const WorkspaceLink = forwardRef<HTMLAnchorElement, ComponentPropsWithoutRef<typeof Link> & { href: string; onNavigationStart?: () => () => void }>(
+  function WorkspaceLink({ href, children, onNavigationStart, ...props }, ref) {
+    const { pending, navigate } = useWorkspaceNavigation(href, onNavigationStart);
     return <Link {...props} ref={ref} href={href} prefetch={false} aria-busy={pending || undefined}
       onNavigate={event => { event.preventDefault(); navigate(); }}>
       {children}

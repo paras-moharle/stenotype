@@ -12,7 +12,7 @@ import {
 } from 'react';
 
 import { usePracticeDeparture } from '@/components/typing/practice-departure';
-import { withBrowserSessionLock } from './browser-session-lock';
+import { opportunisticRenewal, requestSignIn, withBrowserSessionLock } from './browser-session-lock';
 import { signInFailure } from './auth-errors';
 import { logoutTraceHeader, sessionIntentHeader } from './session-intent';
 import { workspacePreferenceCookie } from './workspace-entry';
@@ -25,7 +25,7 @@ export type AppUser = {
   role: 'admin' | 'student';
 };
 
-type LogoutPhase = 'idle' | 'revoking' | 'checking' | 'unknown' | 'active' | 'different' | 'draft' | 'signed-out';
+type LogoutPhase = 'busy' | 'idle' | 'revoking' | 'checking' | 'unknown' | 'active' | 'different' | 'draft' | 'signed-out';
 
 type LogoutIntent = { sessionId: string; ownerId: string };
 
@@ -150,9 +150,11 @@ export function AuthProvider({
       if (manual) setSessionCheck('pending');
       try {
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
-        const response = await withBrowserSessionLock(() => fetch('/api/auth/get-session', {
+        const read = () => fetch('/api/auth/get-session', {
           cache: 'no-store', signal,
-        }), signal);
+        });
+        const response = manual ? await withBrowserSessionLock(read, signal) : await opportunisticRenewal(read);
+        if (!response) return;
         if (!response.ok && response.status !== 401) throw new Error('Session unavailable');
         const data = response.status === 401 ? null : await response.json();
         if (controller.signal.aborted || logoutIntent.current) return;
@@ -227,30 +229,13 @@ export function AuthProvider({
    * so the dashboard renders straight away.
    */
   const signIn = useCallback(async (email: string, password: string) => {
-    let res: Response;
-    try {
-      const request = () => fetch('/api/auth/sign-in/email', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
-        signal: AbortSignal.timeout(30_000),
-      });
-      // Tabs share the cookie jar. Hold the origin-wide lock from the
-      // first request through its retry so both tabs observe the same token.
-      res = await withBrowserSessionLock(async () => {
-        const response = await request();
-        return response.status === 428 && navigator.locks ? request() : response;
-      });
-    } catch {
+    const { response, data } = await requestSignIn(email, password).catch(() => {
       throw new Error('Sign-in could not be confirmed. Reload the sign-in page to check your session before trying again.');
-    }
+    });
+    if (!response.ok) throw new Error(signInFailure(response.status, data, response.headers.get('Retry-After')));
 
-    if (!res.ok) throw new Error(signInFailure(res.status, await res.json().catch(() => null), res.headers.get('Retry-After')));
-
-    const data = await res.json();
     const signedIn = data?.user as AppUser | undefined;
-    if (!signedIn) {
+    if (!signedIn?.id || !['admin', 'student'].includes(signedIn.role)) {
       throw new Error('Sign-in is temporarily unavailable. Try again shortly.');
     }
 
@@ -339,9 +324,11 @@ export function AuthProvider({
         setLogoutPhase('signed-out');
         departure?.releaseDocument();
         window.location.replace('/login');
-      }, signal);
+      }, AbortSignal.any([signal, AbortSignal.timeout(4_000)]));
     } catch {
-      if (logoutRequest.current === controller) setLogoutPhase('unknown');
+      if (logoutRequest.current === controller) {
+        setLogoutPhase(requestStarted === undefined && !signal.aborted ? 'busy' : 'unknown');
+      }
     } finally {
       clearTimeout(slowTimer);
       if (logoutRequest.current === controller) {
