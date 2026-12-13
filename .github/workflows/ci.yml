@@ -57,6 +57,10 @@ jobs:
       - name: Install pinned pnpm
         run: npm install --global pnpm@12.19.0
 
+      - name: Reject private files before installing project dependencies
+        shell: bash
+        run: git ls-files -z | node scripts/ci/check-private-files.mjs
+
       - name: Locate pnpm store
         id: store
         run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
