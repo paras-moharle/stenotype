@@ -18,25 +18,20 @@ async function postRoute(
 
   const { id } = await params;
 
-  // Match the ban route: an unknown id is a 404, not a silent success.
-  // Check first so an existing user with no sessions still returns 200.
-  const target = await db.user.findUnique({
-    where: { id },
-    select: { id: true },
-  });
-  if (!target) {
-    return NextResponse.json({ error: 'User not found' }, { status: 404 });
-  }
-
   const result = await db.$transaction(async tx => {
     // Serialize with account changes and order locks when two admins revoke
     // each other's sessions. Self-revocation is authorized before deletion.
-    await tx.$queryRaw`
+    const locked = await tx.$queryRaw<{ id: string }[]>`
       SELECT id FROM "user" WHERE id IN (${id}, ${gate.userId}) ORDER BY id FOR UPDATE
     `;
     await checkAdminAtCommit(tx, gate);
+    if (!locked.some(row => row.id === id)) return null;
     return tx.session.deleteMany({ where: { userId: id } });
   });
+
+  if (!result) {
+    return NextResponse.json({ error: 'User not found' }, { status: 404 });
+  }
 
   return NextResponse.json({
     revoked: result.count,

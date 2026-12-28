@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
-import { Eye, EyeOff, ArrowLeft, LogIn } from 'lucide-react';
+import { Eye, EyeOff, ArrowLeft, Loader2, LogIn } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/lib/use-auth';
 
@@ -15,6 +15,17 @@ export default function LoginForm({ denied }: { denied: boolean }) {
   const notice = denied ? 'This account does not have workspace access.' : null;
   const submitInFlight = useRef(false);
   const [submitting, setSubmitting] = useState(false);
+  const [redirecting, setRedirecting] = useState(false);
+  const [slowSignIn, setSlowSignIn] = useState(false);
+
+  useEffect(() => {
+    if (!submitting) return;
+    const timer = window.setTimeout(() => setSlowSignIn(true), 2_000);
+    return () => {
+      window.clearTimeout(timer);
+      setSlowSignIn(false);
+    };
+  }, [submitting]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -25,11 +36,13 @@ export default function LoginForm({ denied }: { denied: boolean }) {
 
     try {
       const user = await signIn(email, password);
+      setRedirecting(true);
       window.location.replace(user.role === 'admin' ? '/admin' : '/student/dashboard');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign in failed');
       submitInFlight.current = false;
       setSubmitting(false);
+      setRedirecting(false);
     }
   };
 
@@ -72,6 +85,7 @@ export default function LoginForm({ denied }: { denied: boolean }) {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 autoComplete="email"
+                disabled={submitting}
                 required
                 className="field h-12"
               />
@@ -92,13 +106,15 @@ export default function LoginForm({ denied }: { denied: boolean }) {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   autoComplete="current-password"
+                  disabled={submitting}
                   required
                   className="field h-12 pl-4 pr-12"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
-                  className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  disabled={submitting}
+                  className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
                 >
                   {showPassword ? (
@@ -131,11 +147,18 @@ export default function LoginForm({ denied }: { denied: boolean }) {
             <Button
               type="submit"
               size="lg"
-              className="w-full"
+              className="w-full gap-2"
               disabled={submitting || !email || !password}
             >
-              {submitting ? 'Signing in…' : 'Sign in'}
+              {submitting && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />}
+              {redirecting ? 'Opening workspace…' : submitting ? 'Signing in…' : 'Sign in'}
             </Button>
+
+            {submitting && slowSignIn && !redirecting && (
+              <p role="status" className="text-center text-xs text-muted-foreground animate-fade-in">
+                Verifying your account and registered device — almost there…
+              </p>
+            )}
           </form>
 
           <p className="mt-5 text-center text-sm text-muted-foreground">

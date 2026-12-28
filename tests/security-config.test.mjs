@@ -44,7 +44,7 @@ test('revoking sessions returns 404 for an unknown user', () => {
     'app/api/admin/users/[id]/revoke-sessions/route.ts',
     'utf8'
   );
-  assert.match(source, /user\.findUnique/);
+  assert.match(source, /user\.findUnique|locked\.some\(row => row\.id === id\)/);
   assert.match(source, /status: 404/);
 });
 

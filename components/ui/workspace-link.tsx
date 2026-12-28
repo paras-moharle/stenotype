@@ -38,9 +38,18 @@ export function useWorkspaceNavigation(href: string, onStart?: () => () => void)
 }
 
 export const WorkspaceLink = forwardRef<HTMLAnchorElement, ComponentPropsWithoutRef<typeof Link> & { href: string; onNavigationStart?: () => () => void }>(
-  function WorkspaceLink({ href, children, onNavigationStart, ...props }, ref) {
+  function WorkspaceLink({ href, children, onNavigationStart, onMouseEnter, onFocus, ...props }, ref) {
+    const router = useRouter();
+    const prefetched = useRef<string | null>(null);
     const { pending, navigate } = useWorkspaceNavigation(href, onNavigationStart);
+    const warmRoute = () => {
+      if (pending || prefetched.current === href) return;
+      prefetched.current = href;
+      router.prefetch(href);
+    };
     return <Link {...props} ref={ref} href={href} prefetch={false} aria-busy={pending || undefined}
+      onMouseEnter={event => { warmRoute(); onMouseEnter?.(event); }}
+      onFocus={event => { warmRoute(); onFocus?.(event); }}
       onNavigate={event => { event.preventDefault(); navigate(); }}>
       {children}
       {pending && <span role="status" aria-label="Loading" className="inline-block size-3 shrink-0 animate-spin rounded-full border border-current border-r-transparent motion-reduce:animate-none" />}

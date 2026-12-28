@@ -18,12 +18,43 @@ const SESSION_COOKIE_NAMES = [
   '__Secure-better-auth.session_token',
 ];
 
+const DEVICE_COOKIE_LIFETIME = 365 * 24 * 60 * 60;
+
+function isSecureDeviceCookie(request: NextRequest) {
+  return process.env.VERCEL === '1' ||
+    request.nextUrl.protocol === 'https:' ||
+    process.env.BETTER_AUTH_URL?.startsWith('https://') === true;
+}
+
+function createDeviceCookieToken() {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+}
+
 export function proxy(request: NextRequest) {
+  const path = request.nextUrl.pathname;
+  if (path === '/login') {
+    const response = NextResponse.next();
+    if (request.method === 'GET') {
+      const secure = isSecureDeviceCookie(request);
+      const cookieName = secure ? '__Host-stenotype.device' : 'stenotype.device';
+      const existing = request.cookies.get(cookieName)?.value;
+      if (!existing || !/^[a-f0-9]{64}$/.test(existing)) {
+        response.headers.append(
+          'Set-Cookie',
+          `${cookieName}=${createDeviceCookieToken()}; Path=/; Max-Age=${DEVICE_COOKIE_LIFETIME}; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`
+        );
+        response.headers.set('Cache-Control', 'private, no-store');
+      }
+    }
+    return response;
+  }
+
   const hasSession = SESSION_COOKIE_NAMES.some(
     (name) => request.cookies.get(name)?.value
   );
 
-  const path = request.nextUrl.pathname;
   const trace = workspaceTraceEnabled && hasSession && (path === '/' || path === '/admin' || path === '/student/dashboard')
     ? crypto.randomUUID() : undefined;
   const responseHeaders = new Headers();
@@ -64,6 +95,6 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/', '/about', '/typing', '/student', '/student/:path*', '/admin', '/admin/:path*'],
+  matcher: ['/', '/about', '/typing', '/login', '/student', '/student/:path*', '/admin', '/admin/:path*'],
 };
 

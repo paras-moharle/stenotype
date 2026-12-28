@@ -135,30 +135,31 @@ async function deleteRoute(
 
   const { id } = await params;
 
-  const existing = await db.dictation.findUnique({
-    where: { id },
-    select: { id: true },
-  });
-  if (!existing) {
-    return NextResponse.json(NOT_FOUND, { status: 404 });
-  }
-
-  // Results are the only reason a dictation cannot be hard-deleted:
-  // removing it would orphan student history. Archive it instead.
-  const results = await db.typingAttempt.count({
-    where: { dictationId: id },
-  });
-  if (results > 0) {
-    return NextResponse.json(
-      {
-        error: `This dictation has ${results} saved result${results === 1 ? '' : 's'}. Archive it instead of deleting — deleting would orphan student history.`,
-      },
-      { status: 409 }
-    );
-  }
-
   try {
-    await authorizedAdminMutation(gate, tx => tx.dictation.delete({ where: { id } }));
+    const outcome = await authorizedAdminMutation(gate, async tx => {
+      const existing = await tx.dictation.findUnique({
+        where: { id },
+        select: { id: true, _count: { select: { typingAttempts: true } } },
+      });
+      if (!existing) return { status: 'missing' as const };
+      // Results are the only reason a dictation cannot be hard-deleted:
+      // removing it would orphan student history. Archive it instead.
+      const results = existing._count.typingAttempts;
+      if (results > 0) return { status: 'has-results' as const, results };
+      await tx.dictation.delete({ where: { id } });
+      return { status: 'deleted' as const };
+    });
+    if (outcome.status === 'missing') {
+      return NextResponse.json(NOT_FOUND, { status: 404 });
+    }
+    if (outcome.status === 'has-results') {
+      return NextResponse.json(
+        {
+          error: `This dictation has ${outcome.results} saved result${outcome.results === 1 ? '' : 's'}. Archive it instead of deleting — deleting would orphan student history.`,
+        },
+        { status: 409 }
+      );
+    }
   } catch (error) {
     if (isNotFoundError(error)) {
       return NextResponse.json(NOT_FOUND, { status: 404 });
