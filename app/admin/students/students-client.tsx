@@ -202,7 +202,12 @@ export function AdminStudentsClient({ initial }: { initial: AdminListSeed<Studen
         : action === 'access' ? disabled ? 'access restored' : 'suspended; sessions revoked' : 'updated';
       setToast(`${student.user.name}: ${message}.`);
       setEditing(null);
-      list.reload();
+      if (action === 'revoke') {
+        list.updateConfirmed(row => row.id === student.id
+          ? { ...row, user: { ...row.user, _count: { sessions: 0 } } } : row);
+      } else {
+        list.reload();
+      }
     } catch (err) {
       if (err instanceof DOMException || err instanceof TypeError) {
         reconcile('Change unconfirmed. Close this dialog and check the refreshed list before trying again.');

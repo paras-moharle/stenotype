@@ -156,7 +156,7 @@ export default function LoginForm({ denied }: { denied: boolean }) {
 
             {submitting && slowSignIn && !redirecting && (
               <p role="status" className="text-center text-xs text-muted-foreground animate-fade-in">
-                Verifying your account and registered device — almost there…
+                Still waiting for sign-in confirmation. Keep this tab open.
               </p>
             )}
           </form>

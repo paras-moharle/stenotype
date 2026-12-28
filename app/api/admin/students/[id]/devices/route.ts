@@ -64,14 +64,20 @@ async function update(request: Request, { params }: { params: Promise<{ id: stri
   const { id } = await params;
   const action = parsed.data;
   const result = await authorizedAdminMutation(gate, async tx => {
-    const [profile] = await tx.$queryRaw<{ id: string; deviceLimit: number | null; email: string }[]>`
-      SELECT u.id, p."deviceLimit", u.email
+    const [profile] = await tx.$queryRaw<{ id: string; email: string }[]>`
+      SELECT u.id, u.email
       FROM "StudentProfile" p JOIN "user" u ON u.id = p."userId"
       WHERE p.id = ${id} AND u.role = 'student'
       FOR UPDATE OF u
     `;
     if (!profile) return null;
-    const { deviceLimit } = profile;
+    // A joined profile read can predate a wait on the user lock. Read the
+    // limit in a fresh statement after taking the same lock as sign-in.
+    const current = await tx.studentProfile.findUnique({
+      where: { id, userId: profile.id }, select: { deviceLimit: true },
+    });
+    if (!current) return null;
+    const { deviceLimit } = current;
     const audit = (reason: string, details: string, deviceId?: string) => tx.loginAttempt.create({
       data: { email: profile.email, userId: profile.id, success: true, actorId: gate.userId, reason, details, deviceId },
       select: { id: true },

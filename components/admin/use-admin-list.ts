@@ -124,6 +124,11 @@ export function useAdminList<Row>(resource: 'students' | 'dictations', initial: 
     refreshing: Boolean(current && current.key !== key),
     error: current?.error,
     reload,
+    updateConfirmed(update: (row: Row) => Row) {
+      // Never apply a late mutation response to another filter or revision.
+      setSettled(entry => entry.key === key ? { ...entry, rows: entry.rows.map(update) } : entry);
+      reload();
+    },
     removeConfirmed(predicate: (row: Row) => boolean) {
       setSettled(entry => entry && { ...entry, rows: entry.rows.filter(row => !predicate(row)) });
       reload();

@@ -1,7 +1,7 @@
 function SkeletonBlock({ className = '' }: { className?: string }) {
   return (
     <div
-      className={`animate-pulse rounded-xl bg-muted/55 motion-reduce:animate-none ${className}`}
+      className={`animate-pulse rounded-xl bg-border/80 motion-reduce:animate-none ${className}`}
       aria-hidden="true"
     />
   );

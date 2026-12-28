@@ -1,7 +1,7 @@
 function SkeletonBlock({ className = '' }: { className?: string }) {
   return (
     <div
-      className={`animate-pulse rounded-xl bg-muted/55 motion-reduce:animate-none ${className}`}
+      className={`animate-pulse rounded-xl bg-border/80 motion-reduce:animate-none ${className}`}
       aria-hidden="true"
     />
   );
@@ -22,7 +22,7 @@ export default function AdminLoading() {
       </div>
 
       {/* Stat cards */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         {[0, 1, 2].map((i) => (
           <div
             key={i}
@@ -30,7 +30,7 @@ export default function AdminLoading() {
           >
             <SkeletonBlock className="h-3.5 w-20 rounded-md" />
             <SkeletonBlock className="h-8 w-16 rounded-lg" />
-            <SkeletonBlock className="h-3 w-24 rounded-md" />
+            <SkeletonBlock className="h-3 w-24 max-w-full rounded-md" />
           </div>
         ))}
       </div>
@@ -39,7 +39,7 @@ export default function AdminLoading() {
       <div className="rounded-3xl border border-border/70 bg-surface p-5 shadow-card sm:p-6">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <SkeletonBlock className="h-6 w-36 rounded-md" />
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <SkeletonBlock className="h-9 w-40 rounded-full" />
             <SkeletonBlock className="h-9 w-24 rounded-full" />
           </div>

@@ -40,11 +40,13 @@ export function useWorkspaceNavigation(href: string, onStart?: () => () => void)
 export const WorkspaceLink = forwardRef<HTMLAnchorElement, ComponentPropsWithoutRef<typeof Link> & { href: string; onNavigationStart?: () => () => void }>(
   function WorkspaceLink({ href, children, onNavigationStart, onMouseEnter, onFocus, ...props }, ref) {
     const router = useRouter();
-    const prefetched = useRef<string | null>(null);
+    const prefetched = useRef<{ href: string; at: number } | null>(null);
     const { pending, navigate } = useWorkspaceNavigation(href, onNavigationStart);
     const warmRoute = () => {
-      if (pending || prefetched.current === href) return;
-      prefetched.current = href;
+      const previous = prefetched.current;
+      const at = performance.now();
+      if (pending || (previous?.href === href && at - previous.at < 30_000)) return;
+      prefetched.current = { href, at };
       router.prefetch(href);
     };
     return <Link {...props} ref={ref} href={href} prefetch={false} aria-busy={pending || undefined}

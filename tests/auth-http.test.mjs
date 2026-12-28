@@ -79,6 +79,13 @@ test('sign-out clears the cookie and kills the session', { skip }, async () => {
   assert.match(home.headers.get('permissions-policy') ?? '', /camera=\(\)/);
   await home.arrayBuffer();
 
+  const loginPage = await fetch(base + '/login');
+  const registration = deviceCookie(loginPage.headers);
+  assert.ok(registration, 'a fresh login page establishes the browser before sign-in');
+  assert.match(loginPage.headers.get('cache-control') ?? '', /no-store/);
+  const revisit = await fetch(base + '/login', { headers: { cookie: registration } });
+  assert.equal(deviceCookie(revisit.headers), undefined, 'login preserves an existing registration');
+
   // 1. Sign in.
   const signIn = await signInRequest(`${base}/api/auth/sign-in/email`, {
     method: 'POST',
@@ -749,7 +756,12 @@ test('local admin policy, provisioning and idempotent dictation history', {
   assert.equal(activeDevice.operatingSystem, 'Linux');
   assert.equal((await manageDevices({ action: 'remove', deviceId: activeDevice.id })).status, 200);
   assert.equal((await call('/api/student/attempts', { cookie: secondBrowser })).status, 401);
-  assert.equal((await manageDevices({ action: 'limit', limit: 1, expectedLimit: 2 })).status, 200);
+  const competing = await Promise.all([3, 4].map(limit =>
+    manageDevices({ action: 'limit', limit, expectedLimit: 2 })));
+  assert.deepEqual(competing.map(response => response.status).sort(), [200, 409]);
+  const winner = competing[0].ok ? 3 : 4;
+  assert.equal((await registry()).limit, winner);
+  assert.equal((await manageDevices({ action: 'limit', limit: 1, expectedLimit: winner })).status, 200);
   assert.equal((await manageDevices({ action: 'limit', limit: 3, expectedLimit: 2 })).status, 409);
   const known = await signInResponse(nextEmail, finalPassword, browserCookie, firefox);
   assert.equal(known.status, 200);

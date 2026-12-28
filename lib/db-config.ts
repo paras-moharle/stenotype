@@ -30,6 +30,13 @@ export const poolConfig: PoolConfig = {
 export function runtimeDatabaseUrl(raw = process.env.DATABASE_URL) {
   if (!raw) return undefined;
   const url = new URL(raw);
+  // Prisma PG 7.10 normalizes offsets by relabelling them UTC. Request
+  // UTC at startup on local PostgreSQL. Neon poolers require DB-level UTC.
+  if (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
+    const options = url.searchParams.get('options');
+    url.searchParams.set('options', [options, '-c timezone=UTC'].filter(Boolean).join(' '));
+    return url.href;
+  }
   if (!url.hostname.endsWith('.neon.tech')) return raw;
   url.searchParams.set('sslmode', 'verify-full');
   if (process.env.NODE_ENV === 'development' && url.hostname === verificationHost) {

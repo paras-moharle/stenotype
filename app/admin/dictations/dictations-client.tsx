@@ -200,9 +200,22 @@ export function AdminDictationsClient({ initial }: { initial: AdminListSeed<Dict
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status, expectedUpdatedAt: item.updatedAt }),
       });
-      if (!response.ok) throw new Error((await response.json().catch(() => null))?.error ?? 'Could not update publication.');
+      const data = await response.json().catch(() => null);
+      if (!response.ok) {
+        if ([404, 409].includes(response.status) || response.status >= 500) list.reload();
+        throw new Error(data?.error ?? 'Could not update publication.');
+      }
+      const saved = data?.dictation;
+      if (saved?.id !== item.id || saved.status !== status || typeof saved.updatedAt !== 'string') {
+        throw new TypeError();
+      }
       setToast(`${item.title} ${status === 'DRAFT' ? 'unpublished' : status === 'ARCHIVED' ? 'archived' : 'published'}.`);
-      list.reload();
+      if (list.status && list.status !== status) {
+        list.removeConfirmed(row => row.id === item.id && row.updatedAt === item.updatedAt);
+      } else {
+        list.updateConfirmed(row => row.id === item.id && row.updatedAt === item.updatedAt
+          ? { ...row, status, updatedAt: saved.updatedAt } : row);
+      }
     } catch (failure) {
       if (failure instanceof DOMException || failure instanceof TypeError) {
         setError('The request ended before the server outcome was confirmed. Check the refreshed list before trying again.');
