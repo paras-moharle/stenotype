@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { rateLimitConfig } from '../lib/auth-config.ts';
-import { poolConfig } from '../lib/db-config.ts';
+import { poolConfig, runtimeDatabaseUrl } from '../lib/db-config.ts';
 import { messageFrom } from '../lib/auth-errors.ts';
 
 // ─────────────────────────────────────────────────────────────
@@ -29,6 +29,14 @@ test('session checks and sign-out are exempt from rate limiting', () => {
 test('sign-in keeps a real rate limit', () => {
   assert.ok(Number(rateLimitConfig.window) > 0, 'window must be set');
   assert.ok(Number(rateLimitConfig.max) > 0, 'max must be set');
+});
+
+test('local DB sessions use UTC without passing unsupported startup options to Neon', () => {
+  const local = new URL(runtimeDatabaseUrl('postgres://localhost/test?options=-c%20statement_timeout%3D1000'));
+  assert.equal(local.searchParams.get('options'), '-c statement_timeout=1000 -c timezone=UTC');
+  const neon = new URL(runtimeDatabaseUrl('postgres://ep-test-pooler.us-east-1.aws.neon.tech/test'));
+  assert.equal(neon.searchParams.has('options'), false);
+  assert.equal(neon.searchParams.get('sslmode'), 'verify-full');
 });
 
 test('pg pool is bounded so Prisma cannot starve for a connection', () => {
@@ -78,5 +86,8 @@ test('Neon runtime verifies peer and hostname regardless of legacy URL mode', as
   const result = new URL(runtimeDatabaseUrl(raw));
   assert.equal(result.searchParams.get('sslmode'), 'verify-full');
   assert.equal(result.searchParams.get('sslrootcert'), 'test-ca');
-  assert.equal(runtimeDatabaseUrl('postgresql://localhost/dev'), 'postgresql://localhost/dev');
+  const local = new URL(runtimeDatabaseUrl('postgresql://localhost/dev'));
+  assert.equal(local.searchParams.has('sslmode'), false);
+  assert.equal(local.searchParams.get('options'), '-c timezone=UTC');
+  assert.equal(runtimeDatabaseUrl('postgresql://db.example.org/dev'), 'postgresql://db.example.org/dev');
 });

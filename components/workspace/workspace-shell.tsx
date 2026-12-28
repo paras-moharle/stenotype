@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { WorkspaceLink as Link } from '@/components/ui/workspace-link';
-import { Activity, BookOpen, Library, Keyboard, LayoutDashboard, LogOut, User, Users } from 'lucide-react';
+import { Activity, BookOpen, Library, Keyboard, LayoutDashboard, Loader2, LogOut, User, Users } from 'lucide-react';
 import { Logo } from '@/components/site/logo';
 import { ThemeSwitch } from '@/components/ui/theme-switch';
 import { useAuth } from '@/lib/use-auth';
@@ -29,17 +29,22 @@ export function WorkspaceShell({ children, role, pathname, contentClass }: {
 }) {
   const { user, signOut, signingOut, logoutPhase, checkLogout, stopWaitingForLogout, leaveAfterLogout, resumeAfterLogout, sessionExpired, recheckSession, sessionCheck } = useAuth();
   const links = navigation[role];
+  const [navigating, setNavigating] = useState(false);
   const [slowLink, setSlowLink] = useState<{ label: string; href: string } | null>(null);
   const latest = useRef(0);
   function trackDestination(link: { label: string; href: string }) {
     const id = ++latest.current;
+    setNavigating(true);
     setSlowLink(null);
     const timer = window.setTimeout(() => {
       if (latest.current === id) setSlowLink(link);
     }, 4_000);
     return () => {
       window.clearTimeout(timer);
-      if (latest.current === id) setSlowLink(null);
+      if (latest.current === id) {
+        setNavigating(false);
+        setSlowLink(null);
+      }
     };
   }
   const logoutMessage = {
@@ -65,6 +70,14 @@ export function WorkspaceShell({ children, role, pathname, contentClass }: {
   return (
     <div className="min-h-dvh">
       <header className="sticky top-0 z-40 border-b border-border bg-surface">
+        {(navigating || signingOut) && (
+          <div
+            aria-hidden="true"
+            className="absolute inset-x-0 top-0 h-0.5 overflow-hidden bg-brand/20"
+          >
+            <div className="h-full w-1/2 animate-pulse bg-brand motion-reduce:animate-none" />
+          </div>
+        )}
         <div className="flex min-h-16 items-center justify-between gap-2 px-4 md:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <Logo href={links[0].href} size="sm" />
@@ -75,8 +88,8 @@ export function WorkspaceShell({ children, role, pathname, contentClass }: {
           <div className="flex shrink-0 items-center gap-1">
             <span className="hidden max-w-40 truncate px-2 text-sm text-muted-foreground sm:inline" title={user?.name}>{user?.name}</span>
             <ThemeSwitch />
-            <button type="button" onClick={signOut} className="shell-nav-link size-11 justify-center p-0" disabled={signingOut || sessionExpired} aria-label={signingOut ? 'Signing out…' : 'Sign out'} title="Sign out">
-              {signingOut ? <span role="status" className="text-xs">Wait…</span> : <LogOut className="size-4" aria-hidden />}
+            <button type="button" onClick={signOut} className="shell-nav-link size-11 justify-center p-0" disabled={signingOut || sessionExpired} aria-label={signingOut ? 'Signing out…' : 'Sign out'} title={signingOut ? 'Signing out…' : 'Sign out'}>
+              {signingOut ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <LogOut className="size-4" aria-hidden />}
             </button>
           </div>
         </div>

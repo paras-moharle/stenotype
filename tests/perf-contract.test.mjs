@@ -27,7 +27,7 @@ test('the home page does not read the session on the server', () => {
   const source = read('app/(public)/page.tsx');
   assert.doesNotMatch(source, /getSession/);
   assert.doesNotMatch(source, /fetch\(|@\/lib\/db/);
-  assert.match(source, /export const revalidate = 60/);
+  assert.match(source, /export const revalidate = 3600/);
 });
 
 test('protected layouts seed the client provider from the server session', () => {

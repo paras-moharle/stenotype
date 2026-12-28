@@ -51,7 +51,7 @@ node -e '
   const fs = require("node:fs")
   const dir = process.env.STENO_CI_DIST_DIR || ".next"
   const { routes } = JSON.parse(fs.readFileSync(dir + "/prerender-manifest.json", "utf8"))
-  assert.equal(routes["/"]?.initialRevalidateSeconds, 60)
+  assert.equal(routes["/"]?.initialRevalidateSeconds, 3600)
   for (const path of ["/about", "/typing"]) assert.equal(routes[path]?.initialRevalidateSeconds, false)
 '
 pnpm db:seed

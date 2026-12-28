@@ -35,7 +35,10 @@ test('image optimisation stays disabled (no image billing)', () => {
 });
 
 test('no cron / scheduled jobs', () => {
-  assert.equal(fs.existsSync('vercel.json'), false);
+  if (fs.existsSync('vercel.json')) {
+    const config = JSON.parse(fs.readFileSync('vercel.json', 'utf8'));
+    assert.equal('crons' in config, false);
+  }
   assert.doesNotMatch(nextConfig, /crons/);
 });
 

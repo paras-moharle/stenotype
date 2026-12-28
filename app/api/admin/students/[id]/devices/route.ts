@@ -4,7 +4,6 @@ import { requireAdmin } from '@/lib/admin/require-admin';
 import { authorizedAdminMutation } from '@/lib/admin/authorized-mutation';
 import { timeAdminMutation } from '@/lib/admin/mutation-timing';
 import { readJson } from '@/lib/mutation-request';
-import { lockStudentAccount } from '@/lib/student-account-lock';
 import type { Prisma } from '@/generated/prisma/client';
 
 const pageSize = 25;
@@ -63,44 +62,49 @@ async function update(request: Request, { params }: { params: Promise<{ id: stri
   const parsed = actionSchema.safeParse(body.data);
   if (!parsed.success) return Response.json({ error: 'Invalid device action.' }, { status: 400, headers: privateHeaders });
   const { id } = await params;
-  const student = await target(id);
-  if (!student) return missing();
-
   const action = parsed.data;
   const result = await authorizedAdminMutation(gate, async tx => {
-    const account = await lockStudentAccount(tx, student.userId);
-    if (!account) return null;
-    const profile = await tx.studentProfile.findUniqueOrThrow({
-      where: { id }, select: { deviceLimit: true, user: { select: { email: true } } },
+    const [profile] = await tx.$queryRaw<{ id: string; email: string }[]>`
+      SELECT u.id, u.email
+      FROM "StudentProfile" p JOIN "user" u ON u.id = p."userId"
+      WHERE p.id = ${id} AND u.role = 'student'
+      FOR UPDATE OF u
+    `;
+    if (!profile) return null;
+    // A joined profile read can predate a wait on the user lock. Read the
+    // limit in a fresh statement after taking the same lock as sign-in.
+    const current = await tx.studentProfile.findUnique({
+      where: { id, userId: profile.id }, select: { deviceLimit: true },
     });
-    const { deviceLimit } = profile;
+    if (!current) return null;
+    const { deviceLimit } = current;
     const audit = (reason: string, details: string, deviceId?: string) => tx.loginAttempt.create({
-      data: { email: profile.user.email, userId: account.id, success: true, actorId: gate.userId, reason, details, deviceId },
+      data: { email: profile.email, userId: profile.id, success: true, actorId: gate.userId, reason, details, deviceId },
       select: { id: true },
     });
     if (action.action === 'limit') {
       if (action.expectedLimit !== deviceLimit) return 'changed';
       if (action.limit !== deviceLimit) {
-        if (action.limit !== null && (await tx.studentDevice.count({ where: { userId: account.id } })) > action.limit) {
+        if (action.limit !== null && (await tx.studentDevice.count({ where: { userId: profile.id } })) > action.limit) {
           return 'too-many-devices';
         }
         await tx.studentProfile.update({ where: { id }, data: { deviceLimit: action.limit } });
         await audit('DEVICE_ADMIN_LIMIT', limitLabel(deviceLimit) + ' → ' + limitLabel(action.limit));
       }
-      return readDevices(tx, account.id, action.limit);
+      return readDevices(tx, profile.id, action.limit);
     }
 
     const deviceId = action.action === 'remove' ? action.deviceId : undefined;
     const removed = await tx.studentDevice.deleteMany({
-      where: { userId: account.id, ...(deviceId && { id: deviceId }) },
+      where: { userId: profile.id, ...(deviceId && { id: deviceId }) },
     });
     if (deviceId && !removed.count) return null;
     if (removed.count) await audit(deviceId ? 'DEVICE_ADMIN_REMOVE' : 'DEVICE_ADMIN_RESET', 'Removed registrations: ' + removed.count, deviceId);
     const session = await tx.session.findUnique({
-      where: { userId: account.id, expiresAt: { gt: new Date() }, deviceDigest: { not: null } },
+      where: { userId: profile.id, expiresAt: { gt: new Date() }, deviceDigest: { not: null } },
       select: { id: true },
     });
-    return { ...await readDevices(tx, account.id, deviceLimit), hasActiveSession: Boolean(session) };
+    return { ...await readDevices(tx, profile.id, deviceLimit), hasActiveSession: Boolean(session) };
   });
 
   if (result === null) return missing();
