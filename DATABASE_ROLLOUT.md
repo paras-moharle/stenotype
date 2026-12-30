@@ -1,258 +1,382 @@
-# Stabilization database rollout
+# StenoType database deployment and recovery
 
-## Development verification clone
+**Current operating target: Singapore.** This runbook supersedes the US East
+hosted deployment steps in the previous stabilization runbook. It is a
+documentation-only revision based on the repository at
+[ceef9c8](https://github.com/paras-moharle/stenotype/commit/ceef9c81e684e282cb55a00c8f94ed6ace12d0c3)
+(28 December 2026, PR #9). Last reviewed 30 December 2026.
 
-The permanent checkout's environment selects `neondb` on the repository's
-pinned direct disposable Neon host
-`ep-holy-sun-bbvyyis1.c-15.us-east-1.aws.neon.tech`. Prisma uses the same
-configuration when an explicit datasource override is absent. Development
-preflight checks the exact host and rejects conflicting shell values.
-The existing development login, `neondb_owner`, owned the affected
-Profile, session and audit tables and had schema USAGE and CREATE.
+## 1. Current state and scope
 
-The nine existing migrations matched their SHA-256 checksums. The two
-pending device migrations were rehearsed on a local PostgreSQL 17 restore
-of a private TLS-verified custom-format backup. A guarded Prisma
-`migrate deploy` then applied those migration files to the disposable
-clone. All eleven checksums match and Prisma reports zero schema drift.
-Aggregate counts remained three users, three credentials and zero results.
-The enabled session replacement trigger, device bounds, unique user/digest
-index and validated composite session binding were checked. The configured
-role retains device read/write privileges through existing ownership.
+- The merged source pins Vercel Functions to `sin1` in [vercel.json](vercel.json).
+- The intended hosted Neon project is AWS Singapore (`aws-ap-southeast-1`).
+  Production and Preview were migrated separately; the operator's migration
+  record reported matching schema, migration checksums and integrity checks.
+- The repository contains 11 Prisma migrations at the reviewed revision.
+- This guide does not independently certify the live Vercel deployment,
+  database URLs, recovery branch, current data, or retiring old writers.
+  Confirm these from the actual provider dashboards and the gates below.
+- Do not rerun the migration or restore a dump simply because the guide was
+  updated. Do not change database credentials, deployment aliases, production
+  traffic or branch state without explicit authorization.
 
-The guarded dev command started from the permanent checkout and served
-Home over `http://localhost:3000`. The test workloads and destructive cases
-used separate loopback PostgreSQL databases with synthetic accounts.
+The old [production database release](docs/production-database-release.md)
+and [promotion assessment](docs/database-promotion-assessment.md) document
+historical rehearsals. Their seven-migration counts and US East assumptions
+are not instructions for the current Singapore migration.
 
-## Production-equivalent rehearsal gates
+## 2. Environment map
 
-1. Confirm the authorized isolated Preview's branch, direct migration owner,
-   loopback-independent runtime role, TLS and trusted origin. Compare the
-   complete ledger and schema before applying any migration. Test runtime
-   CRUD on the registry, session and audit tables with the restricted role.
-2. Rehearse backup and restore and compare protected aggregate counts and
-   implementation-required constraints. Stop writers before taking the
-   release backup. Keep backup credentials and private archives out of
-   logs.
-3. Apply the matching additive migrations before starting the device-aware
-   build. Preserve existing users, results and references. The new app
-   denies older unbound student sessions, which need a new sign-in.
-4. Drain and restrict older app instances and aliases sharing the database
-   before reopening public traffic. Legacy code can create sessions with
-   a null device digest and its own reads can lack device binding.
-   A stale sign-in client without a device cookie can see HTTP 428 and
-   needs the matching browser code to retry automatically.
-5. Verify secure cookies, shared-edge cache, role recovery, real browser
-   history, concurrent first sign-ins, and deprovisioning under real Preview
-   request headers. Capture hosted navigation and tail timings before
-   deciding whether to promote.
-6. Preserve and reconcile all writes accepted after reopening traffic during
-   recovery. Prefer a device-compatible forward repair. A frontend-only
-   rollback to an older writer can reintroduce device-binding bypass.
+| Environment | Database target | Application connection |
+| --- | --- | --- |
+| Production | Singapore project; `production` branch, `neondb`* | Restricted `stenotype_app`* login, pooled |
+| Preview | Singapore project; `stenotype-verification` branch, `neondb`* | Separate restricted `stenotype_app`* credentials, pooled |
+| Recovery | Singapore project; `stenotype-recovery` branch | Isolated restore target; never the active app database |
+| Local development | Exact disposable endpoint guarded by `scripts/dev-config.mjs` | Direct development URL in private `.env.local`; never production |
+| Legacy | Original US East production and verification targets | Retain for recovery until retirement is approved; no active production writes |
 
-The [release runbook](docs/production-database-release.md) has the private
-backup and restore process. Its historical migration counts refer to an
-earlier release.
+Names reflect the operator's reported migration configuration. Verify
+the current branch, database, role and compute in Neon Console independently
+before using a URL. In particular, `scripts/db/migrate-singapore.py` can
+create a different database named `steno_<random>` and a dedicated
+`<database>_app` role. The script is an alternative cutover utility,
+not an instruction to create another database now. Do not infer deployed
+names from the script; use the actual environment configuration.
 
-## Post-stabilization restricted-role rehearsal
+The committed development guard still references a disposable US East
+endpoint. That is not a Vercel production setting. It may remain in use if
+the old verification target is deliberately preserved. Moving local
+development requires a separate, approved guard/configuration change and
+verification against a **disposable** Singapore database. Never point
+`pnpm dev` at production or bypass the guard.
 
-An isolated PostgreSQL 17 database used an unprivileged migration owner
-and a different runtime login. The owner executed all 11 migrations with
-zero Prisma drift. The restore preserved 1,000 synthetic student rows,
-250 dictations and 10,000 synthetic results, apart from synthetic
-administrative test activity. The app then ran with this grant set:
+### Credentials and configuration
 
-- Database CONNECT and schema USAGE. The runtime login has no schema
-  CREATE, database ownership or role-admin rights.
+Set production and preview values in their respective Vercel environment
+scopes; never copy a production URL or secret into Preview.
+
+| Setting | Production | Preview |
+| --- | --- | --- |
+| `DATABASE_URL` | Singapore production pooled runtime role | Singapore verification pooled runtime role |
+| `BETTER_AUTH_URL` | Exact canonical HTTPS origin, `https://stenotype.vercel.app` | Exact approved Preview HTTPS origin |
+| `BETTER_AUTH_SECRET` | Preserve existing valid secret | Separate secret |
+| Function location | `sin1` | `sin1` |
+
+For Node's runtime connection, use the pooled Neon hostname and
+`sslmode=verify-full`. Do not disable TLS certificate checks. For
+`pg_dump` / `pg_restore` / `psql`, use a verified direct endpoint, libpq's
+`sslmode=verify-full`, `sslrootcert=system` when supported, and
+`channel_binding=require` where supported and tested. For Prisma CLI use
+the separately tested Prisma-compatible direct owner URL (strict server
+certificate verification; do not assume every libpq option is understood
+by Prisma). `db:verify` uses node-postgres and needs an owner/verification
+role that can read the migration ledger; use a driver-compatible direct
+URL, not the pooled restricted app role.
+
+Runtime roles must have only the approved application grants:
+
+- CONNECT on their own database and USAGE on public schema; no schema
+  CREATE, app table ownership, role administration or ledger access.
 - SELECT, INSERT, UPDATE and DELETE on `user`, `account`, `session`,
   `verification`, `StudentProfile`, `Dictation`, `TypingAttempt`,
-  `ResultDeletionCutoff`, `LoginAttempt`, `StudentDevice` and
-  `AbuseBucket`.
-- SELECT and INSERT on `DictationReference`. The runtime cannot update
-  immutable reference rows.
-- No access to the migration ledger or legacy archive. Migration and
-  drift checks use the owner connection.
+  `ResultDeletionCutoff`, `LoginAttempt`, `StudentDevice`, `AbuseBucket`.
+- SELECT and INSERT on `DictationReference`; no update/delete of immutable
+  references. No access to the legacy archive. Verify effective inherited
+  permissions and trigger/row-lock access; review grants for new tables.
+- Production and Preview must use different endpoint identities and
+  independent secrets. Confirm database UTC and correct TLS.
 
-Restricted-role HTTP and browser suites exercised student sign-in using
-the replacement trigger and composite device relation, protected writes,
-device mutation and audit storage. A local fixture changed an existing
-student session to the legacy unbound shape and the new app denied it.
-Previous readers can still interpret an unbound row if they keep working
-credentials, so production rehearsal must verify old-writer retirement.
-The grant rehearsal applies to application paths exercised locally.
-Provider role hierarchy, pooling and network access still need Preview
-verification.
+No seed credentials, owner URLs, development trusted origins, or capacity
+test overrides in Vercel. Store secrets only in the provider's protected
+settings; never in Git, logs, screenshots or chat. Environment-variable
+changes apply to a new deployment, not retroactively to every old build.
 
-### Exact isolated Preview procedure for a later authorized deployment
+## 3. Read-only release verification
 
-1. Create or designate a separate Vercel audit project or dedicated
-   protected Preview scope. Reserve a single test hostname before the
-   build. Turn on Vercel Authentication and use a dedicated test team.
-   Leave the live alias and production project untouched.
-2. Provision a new disposable Neon branch or project from an empty
-   synthetic base. Use a direct migration-owner connection for
-   `prisma migrate deploy` and `pnpm db:check-sync`, followed by
-   the local restricted-role grant set. Seed only synthetic fixtures
-   in a controlled process. Take a role-aware backup and record the
-   sanitized hostname, database, ledger, and restore checkpoint.
-3. Set `DATABASE_URL` to the restricted Preview DSN, with TLS and the
-   approved pooling configuration. Set `BETTER_AUTH_URL` to the exact
-   HTTPS Preview origin and generate a distinct high-entropy
-   `BETTER_AUTH_SECRET`. Keep migration-owner credentials, production
-   variables, synthetic seed passwords and capacity-test overrides out
-   of the Vercel runtime environment. Allow no development trusted
-   origins. Enable Vercel system variables for build-revision checks.
-   Collocate application and database, then record the actual Vercel
-   region and Neon endpoint. The existing US East layout calls for
-   confirming iad1 and AWS us-east-1 in the dedicated environment.
-4. When explicitly authorized, build the recorded candidate commit
-   using the frozen lockfile and target the Preview environment only.
-   Verify the deployment SHA in the dashboard and the Study
-   `X-Steno-Revision` header. Exercise only the reserved origin so cookies
-   and mutation origin checks are deterministic. Check refusal of the
-   live DSN and secrets from the Preview configuration. Use verification
-   access scoped to the testers, with any bypass secret kept out of HARs.
-5. From isolated browser profiles exercise guest Home, About, legacy
-   redirect, direct protected routes, student/admin account switching,
-   stale sessions, revoke/remove/reset, cross-account cache isolation
-   and Secure/HttpOnly/SameSite cookies. Confirm upstream provenance by
-   comparing an ordinary request and a controlled request with unrelated
-   forwarded headers. Verify the static manifest, cache headers, repeated
-   guest ISR behavior and protected no-store HTML, RSC and auth responses.
-   Ask for a separate traffic budget before shared-network burst/load
-   tests on hosted infrastructure.
-6. Collect cold and warm samples with browser navigation/waterfall,
-   App request IDs, Server-Timing, Git SHA, region and sanitized Vercel
-   request metadata. Redact cookies, tokens, personal URLs and transcript
-   bodies. Record whether any approximately 14-second response or
-   navigation freeze occurs, and correlate its request before closing
-   the blocker.
-7. For rollout rehearsal, fence writes first, take a verified snapshot,
-   activate the migrated device-aware build and revoke old runtime
-   credentials and aliases before reopening traffic. Verify an old
-   target cannot connect. If rollback is needed after reopened writes,
-   keep the latest accepted writes authoritative. Restore a new copy
-   from a current snapshot or reconcile a verified delta before changing
-   routes. Avoid a frontend-only rollback to old readers.
+Do the following before claiming the Singapore cutover is complete. If it
+was already checked, retain the evidence instead of repeating it.
 
-[Preview environment variables](https://vercel.com/docs/environment-variables)
-· [Deployment Protection](https://vercel.com/docs/deployment-protection)
-· [System environment variables](https://vercel.com/docs/environment-variables/system-environment-variables)
+### GitHub and Vercel
 
-A synthetic result was accepted after the initial restore using the
-restricted app role. A current owner backup then restored into a separate
-recovery database with the same 11 ledger entries, 10,004 results and an
-exact match for the new result's transcript digest, reference and scoring
-version. This rehearses a forward restore of a current snapshot. Provider
-point-in-time restore and writer fencing require the isolated hosted rehearsal.
+Run in Fish from the permanent checkout. The commands below do not deploy
+or change aliases.
 
-### Preview command sequence after authorization
-
-Use a separate protected Vercel project with no production variables or
-domains and a disposable Neon database created from synthetic data.
-Confirm the Preview database host and database name against the new Neon
-dashboard, the migration owner and restricted runtime role identities,
-the isolated Preview hostname and its exact HTTPS Better Auth URL. Set
-the reviewed Preview-only runtime DSN and a distinct auth secret through
-the Vercel project’s secret controls. Keep development trusted origins
-unset. Set the project’s install command to `pnpm install --frozen-lockfile`
-and build command to `pnpm build`. Confirm Neon AWS US East and Vercel
-`iad1` in the provider settings.
-
-With an operator-provided migration DSN already in the environment, run
-only after validating its host and name against the isolated project.
-Disable shell tracing and pass the credential as an environment variable.
-
-```bash
-set +x
+```fish
 cd /home/paras/Downloads/stenotype-fixes
-DATABASE_URL="$PREVIEW_MIGRATION_DATABASE_URL" pnpm exec prisma migrate status
-DATABASE_URL="$PREVIEW_MIGRATION_DATABASE_URL" pnpm exec prisma migrate deploy
-DATABASE_URL="$PREVIEW_MIGRATION_DATABASE_URL" pnpm db:check-sync
+git rev-parse --show-toplevel
+git status --short
+git fetch origin
+git log origin/main -3 --oneline
+gh pr view 9 --json state,mergedAt,mergeCommit
+vercel ls --environment production
+vercel inspect https://stenotype.vercel.app
+vercel env ls production
+vercel env ls preview
 ```
 
-The first status may report pending changes on a new database. Before
-deployment, rerun status and verify the 11 applied checksums, roles and
-runtime grants described above. Seed only new synthetic test accounts
-with the restricted connection. Verify the runtime role cannot create
-schema objects, access the migration ledger, or update immutable
-references. Record a sanitized recovery checkpoint.
+Check the deployed Git SHA against the intended source, not just the last
+PR merge. The reviewed PR #9 merge SHA is
+`ceef9c81e684e282cb55a00c8f94ed6ace12d0c3`; a later approved release may
+supersede it. In the Vercel dashboard, record the current Production
+deployment ID, Ready state, Build Source revision, production domain,
+and observed region of the database-backed functions. Confirm `sin1` in
+the deployment summary; a checked-in region setting alone is not proof of
+live runtime location. Environment-variable names alone are not proof of
+endpoint identity. Privately verify the actual production and preview
+values against the Neon Console; do not dump or share their values.
 
-Use a tracked-source release archive after recording the reviewed full
-commit and approved Preview project ID. It excludes .env files and
-keeps the permanent checkout untouched. Prepare the stage with an
-approved operator. The deploy and alias lines require separate approval.
+### Neon identity and integrity gates
 
-```bash
-set -euo pipefail
-set +x
-umask 077
-cd /home/paras/Downloads/stenotype-fixes
-test -z "$(git status --porcelain)"
-test "$(git branch --show-current)" = fix/workspace-boundaries
-revision="$(git rev-parse HEAD)"
-test "$revision" = "$APPROVED_PREVIEW_SHA"
-release_dir="$(mktemp -d /tmp/stenotype-preview.XXXXXX)"
-git archive "$revision" | tar -x -C "$release_dir"
-test -z "$(find "$release_dir" -maxdepth 1 -type f -name '.env*' ! -name '.env.example' -print)"
-vercel --cwd "$release_dir" link --scope "$PREVIEW_SCOPE" --project "$PREVIEW_PROJECT" --yes
-node -e 'const p=require(process.argv[1]); if(p.projectId!==process.argv[2])process.exit(1)' \
-  "$release_dir/.vercel/project.json" "$APPROVED_PREVIEW_PROJECT_ID"
-vercel --cwd "$release_dir" env ls preview --scope "$PREVIEW_SCOPE"
-deployment_url="$(vercel --cwd "$release_dir" deploy --target=preview \
-  --regions iad1 --scope "$PREVIEW_SCOPE" --meta "stenotypeRevision=$revision")"
-vercel inspect "$deployment_url" --scope "$PREVIEW_SCOPE" --wait
-vercel alias set "$deployment_url" "$APPROVED_PREVIEW_HOST" --scope "$PREVIEW_SCOPE"
+In Neon Console confirm production, verification and recovery branch IDs,
+database names, and direct/pooled hostnames. All three Singapore targets
+must be distinct at the branch/endpoint level. Confirm recovery's actual
+status; a schema-only branch is not a backup and a branch that contains
+data is not an empty restore target. Confirm no active runtime or background
+job uses the legacy US East production endpoint. Inspect before revoking
+credentials; do not revoke a role still needed by an authorized consumer.
+
+Run the read-only Prisma status and sync checks using a previously tested
+direct owner URL for the **specific** verified branch. Never implicitly
+fall back to `.env.local`. Repeat separately for Production and Preview
+only where access has been authorized.
+
+```fish
+read -P 'Confirmed direct Singapore host from Neon Console: ' STENO_EXPECTED_HOST
+read -P 'Confirmed database name from Neon Console: ' STENO_EXPECTED_DB
+read -s -P 'Direct Prisma owner URL (hidden): ' STENO_OWNER_PRISMA
+read -s -P 'Direct node-postgres owner URL (hidden): ' STENO_OWNER_PG
+
+env CHECK_HOST="$STENO_EXPECTED_HOST" CHECK_DB="$STENO_EXPECTED_DB" PRISMA_URL="$STENO_OWNER_PRISMA" PG_URL="$STENO_OWNER_PG" node -e '
+const e = process.env;
+try {
+  for (const raw of [e.PRISMA_URL, e.PG_URL]) {
+    const u = new URL(raw);
+    if (!["postgres:", "postgresql:"].includes(u.protocol)
+      || !u.hostname || u.hostname !== e.CHECK_HOST
+      || !u.hostname.endsWith(".ap-southeast-1.aws.neon.tech")
+      || u.hostname.includes("-pooler")
+      || !u.username || !u.password
+      || decodeURIComponent(u.pathname.slice(1)) !== e.CHECK_DB
+      || !e.CHECK_DB) throw new Error();
+  }
+  if (new URL(e.PG_URL).searchParams.get("sslmode") !== "verify-full") throw new Error();
+  console.log("PASS: supplied URLs match the confirmed direct Singapore target.");
+} catch { console.error("STOP: target/TLS mismatch."); process.exit(1); }'
+and env DATABASE_URL="$STENO_OWNER_PRISMA" pnpm exec prisma migrate status
+and env DATABASE_URL="$STENO_OWNER_PRISMA" pnpm db:check-sync
+and env DATABASE_URL="$STENO_OWNER_PG" pnpm db:verify
+
+set -e STENO_OWNER_PRISMA
+set -e STENO_OWNER_PG
+set -e STENO_EXPECTED_HOST
+set -e STENO_EXPECTED_DB
 ```
 
-Use the dedicated Preview hostname for browser tests. Verify its alias
-was preassigned exclusively to the test project and access protection
-covers it. Associate the exact deployment ID and revision metadata with
-each `X-Vercel-Id`, Study `X-Request-Id` and any available application
-revision header. Tracked-source archives may omit Git-derived platform
-variables, so correlate the deployment ID and recorded revision explicitly.
-The authorization for isolated Preview does not authorize hostname changes
-outside the Preview project or load on any production resource.
+Use an owner connection with strict Prisma TLS settings already qualified
+on a disposable database. The guard verifies target identity fields and
+the node-postgres TLS mode, not ownership or the contents of remote secrets.
+Any error means stop and inspect; do not execute a schema repair command.
+Expect all 11 migrations at the reviewed revision, zero schema drift, and
+all 16 integrity checks passing. For subsequent revisions compare against
+the exact checked-in migration list rather than a hard-coded count.
 
-Use a fresh profile and a profile that has already cached guest Home.
-Check cookie-free ISR HIT/STALE behavior across the 60-second interval,
-zero guest auth requests, session-sensitive root/About/Typing redirects,
-private HTML/RSC isolation, concurrent tab account changes, actual
-HTTPS cookies and a revocation after session issuance. Confirm the
-platform overwrites forged address headers on protected Preview before
-testing a staged classroom batch. Confirm with browser waterfalls from
-the student network and paired cold/warm runtime traces before increasing
-traffic. Investigate any navigation freeze, response over 14 seconds, or
-wrong workspace. Collect only bounded timing, status, cache and trace
-metadata. Use a deployment-specific window such as the command below and
-sanitize request details before sharing.
+Compare every completed migration's name and SHA-256 checksum with the
+matching `prisma/migrations/*/migration.sql`, including a check for
+unfinished or rolled-back entries. Use private aggregate counts and
+keyed fingerprints for actual accounts, students, dictations, references
+and attempts. Compare against the migration checkpoint; newer legitimate
+writes after reopening must be reconciled, not treated as data to delete.
+Never publish row contents, credentials, hashes of user records or
+connection strings.
 
-```bash
-vercel logs --deployment "$deployment_url" --scope "$PREVIEW_SCOPE" \
-  --environment preview --since 15m --limit 50
+### Hosted smoke check and latency
+
+Use the actual live site and a designated test account if a write is
+necessary. An authorized admin should verify that their existing accounts,
+students, dictations and saved results remain accessible. Separately test
+Preview with its own test users: no fixture seeding on Production.
+Check role routing, existing sign-in, practice/read paths, historical
+results, logout, protected routes, device limits and secure cookies. Test
+state-changing device/session operations and a controlled write in Preview;
+only run a real production write with explicit authorization.
+
+Run a limited, low-volume public Home check (Fish):
+
+```fish
+for i in (seq 5)
+    curl -sS --max-time 20 -o /dev/null -D - -w 'Status: %{http_code} | TTFB: %{time_starttransfer}s | Total: %{time_total}s\n' https://stenotype.vercel.app | grep -Ei '^(HTTP/|x-vercel-id:|x-vercel-cache:|Status:)'
+    sleep 1
+end
 ```
 
-[Vercel Preview deploy CLI](https://vercel.com/docs/cli/deploy) ·
-[Vercel function regions](https://vercel.com/docs/functions/configuring-functions/region) ·
-[Vercel log filters](https://vercel.com/docs/cli/logs)
+Record cold and warm results and compare against earlier measurements from
+the same network. Public static or cached pages may reflect edge/CDN
+routing rather than a database-backed function. In browser DevTools
+capture a real authenticated dynamic request (e.g. the Study route);
+its `X-Steno-Revision`, `Server-Timing`, `X-Request-Id`, and
+`X-Vercel-Id` where present help associate the request with the
+deployment. Use the Vercel deployment summary and runtime logs to confirm
+Singapore execution. Never share cookies, auth headers, query contents,
+tokens or dictation text. Do not run burst/load tests on production.
 
-### Production cutover rehearsal
+## 4. Future releases
 
-1. Fence every old writer, including older deployment aliases, jobs and
-   runtime credentials. Confirm the old deployment cannot write from its
-   unique hostname.
-2. Capture and restore-test a backup with migration ledger, account/result
-   totals, constraints and writer position. Pause accepted writes while
-   preparing the migration boundary.
-3. Apply additive migrations using the migration owner. Verify checksums,
-   constraints and grants. Start the device-aware application with the
-   restricted runtime role. Establish that unbound legacy sessions are
-   denied and device-aware logins are issued usable sessions.
-4. Compare existing synthetic accounts and referenced results across
-   the cutover and confirm role routing, concurrent admission and audit logs.
-   Reopen writes only after the retired writer cannot reach the database.
-5. Rehearse failure after writes resume. Keep the latest accepted writes
-   authoritative. Validate a current backup or reconcile a verified change
-   delta into a new recovery target. Resume on a device-aware build or a
-   forward repair with equivalent authorization. A frontend-only rollback
-   would reintroduce incompatible session and write semantics.
+1. Record the exact candidate commit, CI status, prior deployment ID,
+   database migration delta, expected grants, and rollback compatibility.
+   Use `pnpm install --frozen-lockfile` and `pnpm build` in the approved
+   workflow. No secrets or local uncommitted files in release artifacts.
+2. Rehearse on the isolated Singapore verification target. Verify schema,
+   migration checksums, role permissions and preserved data. Run the CI
+   and device-aware tests. Use synthetic fixtures only in disposable
+   environments. Confirm actual Vercel Function region is `sin1`.
+3. In a migration window, fence every writer if the schema change or
+   data copy requires it: old deployment URLs, app instances, jobs and
+   sessions. Drain in-flight writes. Retain a verified backup and
+   document the writer position. Vercel's alias alone is not a write fence.
+4. Apply an approved migration only with the separately verified direct
+   owner role and after rehearsing its exact delta. Re-run read-only
+   gates. Never use `prisma db push`, `migrate dev`, seed, or blind
+   `migrate resolve` against Production.
+5. Keep database and application changes compatible. Promote the known
+   passing release through the approved GitHub/Vercel workflow; verify
+   effective environment scopes and the live domain, then smoke-test.
+   Retain previous known-good deployment records and keep old writers
+   fenced. Reopen traffic only when the release gates pass.
+6. Compare logs and timings after release, monitor actual Neon capacity
+   and pool usage, and retain a sanitized record of results.
+
+## 5. Backup and recovery
+
+### Maintain a recoverable checkpoint
+
+Before an authorized production cutover, record active verified database
+identity, frozen writer position, current revision, Vercel deployment ID,
+migration ledger, aggregate counts, grants and relevant constraints.
+Use a PostgreSQL client version compatible with the server (the migration
+used PostgreSQL 18.x tooling). Create a private custom-format dump using
+the direct owner connection with verified TLS.
+
+Keep the dump outside Git in mode-0700 storage with mode-0600 files;
+retain its SHA-256 and `pg_restore --list` evidence. Encrypt backups
+and protect credentials. Do not put connection strings in arguments or
+logs where other local processes might read them: use an approved private
+libpq service/password-file configuration or the established private
+operator workflow. Verify archive contents and checksum before recovery,
+then perform a real restore drill to an independently confirmed **empty,
+disposable** destination. A checksum alone does not prove recoverability.
+
+For a separately authorized maintenance window, after confirming the
+service entries point to the correct direct owner endpoints, a backup can
+be created without putting a connection URI on the command line. Configure
+libpq service entries and a private password file first; use the exact
+verified service names. The database identity and writer fence are
+human-reviewed gates, not inferred from the service name.
+
+```fish
+read -P 'Verified production backup service name: ' STENO_BACKUP_SERVICE
+test -n "$STENO_BACKUP_SERVICE"
+and set STENO_BACKUP_DIR (mktemp -d "$HOME/stenotype-backup.XXXXXX")
+and test -n "$STENO_BACKUP_DIR"
+and chmod 700 "$STENO_BACKUP_DIR"
+and psql --dbname="service=$STENO_BACKUP_SERVICE" -X -v ON_ERROR_STOP=1 -c 'SELECT current_database(), current_user, ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid();'
+and pg_dump --dbname="service=$STENO_BACKUP_SERVICE" --format=custom --no-owner --no-acl --file="$STENO_BACKUP_DIR/production.dump"
+and chmod 600 "$STENO_BACKUP_DIR/production.dump"
+and pg_restore --list "$STENO_BACKUP_DIR/production.dump" > "$STENO_BACKUP_DIR/archive.list"
+and sha256sum "$STENO_BACKUP_DIR/production.dump" > "$STENO_BACKUP_DIR/archive.sha256"
+and chmod 600 "$STENO_BACKUP_DIR/archive.list" "$STENO_BACKUP_DIR/archive.sha256"
+and sha256sum --check "$STENO_BACKUP_DIR/archive.sha256"
+```
+
+Stop if any command fails, the identity differs, or SSL is not true.
+The service must enforce hostname-verifying TLS; the SSL query alone
+only proves that encryption is active. The output directory is private
+but not necessarily encrypted; move the verified backup to approved
+encrypted storage. Preserve the source database.
+
+Make sure the destination has compatible PostgreSQL settings, extensions,
+schema, and separate owner/runtime roles. Restore with a verified owner
+connection, `pg_restore --exit-on-error --single-transaction --no-owner
+--no-acl` where appropriate, then recreate approved grants (not the
+source's unrestricted roles). Never use `--clean` or reset an existing
+database as a shortcut. On failure stop and preserve the failed restore
+and logs for investigation. Compare ledger, data fingerprints, referential
+integrity, enabled session trigger, device constraints, and role privileges.
+Document the measure of recovery completeness and its restore point.
+
+The schema-only recovery branch may be used only after its actual state
+and intended use are verified; if it already contains objects, prepare
+a separately approved empty database for the restore. Until a recovery
+drill succeeds, treat backup usability as unverified. Check Neon history
+retention and actual recovery options in the dashboard. Preserve current
+writes before any point-in-time restore; do not restore in-place routinely.
+
+### Recovery decision table
+
+| Situation | Preferred action |
+| --- | --- |
+| Application regression, database healthy | Forward repair. If an app rollback is needed, use only a revision proven compatible with the **current Singapore** schema, device policy and database target. |
+| Cutover fails before accepting new writes | Keep writes fenced; verify the prior app/DB pair against the cutover checkpoint, then restore/promote only with explicit approval. |
+| Failure after accepting new writes | Freeze mutations again. Keep the newest Singapore state authoritative, take a current backup, then restore/repair a compatible target or reconcile every accepted delta. |
+| Database corruption or unintended deletion | Contain writers and preserve current evidence. Identify an appropriate restore point, rehearse in an isolated target; compare integrity and reconcile later legitimate writes before switching. |
+| Singapore provider incident | Follow verified provider status and recovery options. Do not automatically switch to the stale US East endpoint. |
+
+**Do not blindly run Vercel Instant Rollback or switch DATABASE_URL.**
+A previous deployment can retain its previous environment values.
+Rolling back only the domain may revive old US East credentials or
+device-incompatible code while leaving newer Singapore writes behind.
+Confirm the actual destination, schema, secret scope, writer fence and
+compatibility of any rollback deployment before routing traffic.
+
+After a repair or recovery: run the release gates, validate current
+record counts and representative historical results, inspect dynamic
+requests, verify that only approved writers can connect, and reopen
+traffic gradually. Preserve the old US East projects and backups until
+the recovery decision, retention period and retirement are explicitly
+approved. No deletion, credential revocation or branch reset is implied
+by this guide.
+
+## 6. Release sign-off (operator record)
+
+- [ ] Intended Git commit and GitHub CI checks recorded.
+- [ ] Current Production deployment is Ready, correct alias and revision.
+- [ ] Dynamic functions observed in Singapore; actual Neon target confirmed.
+- [ ] Preview scope isolated, with distinct runtime credentials.
+- [ ] Current source checksum ledger matches; zero schema drift; integrity checks pass.
+- [ ] Production and Preview data/role separation confirmed.
+- [ ] Known admin/student read paths and approved smoke checks pass.
+- [ ] Cold/warm timings and deployment-specific errors reviewed.
+- [ ] Backup checksums retained; isolated restore drill passed.
+- [ ] Recovery target status confirmed; legacy writers fenced.
+- [ ] Data recovery and compatibility plan recorded; old resources retained.
+
+A checked box requires evidence. If a gate cannot be verified, leave it
+open. This guide does not mark any live environment check as complete.
+
+## 7. Historical engineering evidence
+
+The previous stabilization rehearsal remains useful context: all 11
+migration checksums matched in the approved disposable development
+target, zero drift was reported, and the device-aware constraints and
+session trigger were checked. An isolated PostgreSQL 17 role rehearsal
+preserved synthetic users, dictations, and results and tested restricted
+role access; a later synthetic result was successfully recovered from a
+current owner backup. These local exercises do not prove hosted Singapore
+recovery or current production state.
+
+For the historical implementation and detailed rehearsal procedure, see
+the [previous rollout at the reviewed commit](https://github.com/paras-moharle/stenotype/blob/ceef9c81e684e282cb55a00c8f94ed6ace12d0c3/DATABASE_ROLLOUT.md)
+and the [release runbook](docs/production-database-release.md). Do not
+execute their region-specific or migration-count-dependent commands
+without reconciling them to the current environment.
+
+## References
+
+- [Vercel function regions](https://vercel.com/docs/functions/configuring-functions/region)
+- [Vercel environment variables](https://vercel.com/docs/environment-variables)
+- [Vercel inspect](https://vercel.com/docs/cli/inspect)
+- [Vercel response headers](https://vercel.com/docs/headers/response-headers)
+- [Vercel instant rollback](https://vercel.com/docs/instant-rollback)
+- [Neon connection pooling](https://neon.com/docs/connect/connection-pooling)
+- [Neon instant restore](https://neon.com/docs/postgres/backup-restore/branch-restore)
+- [Prisma PostgreSQL configuration](https://docs.prisma.io/docs/orm/v7/core-concepts/supported-databases/postgresql)
+- [Node-postgres TLS](https://node-postgres.com/features/ssl)
